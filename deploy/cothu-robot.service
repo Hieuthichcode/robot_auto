@@ -2,24 +2,25 @@
 Description=Co Thu Robot Raspberry Pi control service
 Wants=network-online.target pigpiod.service
 After=network-online.target pigpiod.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=pi
 Group=pi
 SupplementaryGroups=dialout video gpio i2c spi
-WorkingDirectory=/home/pi/Desktop/Automatic-seed-planting-robot
+WorkingDirectory=/home/pi/robot_auto
 Environment=PYTHONUNBUFFERED=1
 Environment=ROBOT_CAMERA_DEVICE=/dev/video0
 Environment=ROBOT_CAMERA_WIDTH=1920
 Environment=ROBOT_CAMERA_HEIGHT=1080
 Environment=ROBOT_CAMERA_FPS=30
 Environment=ROBOT_CAMERA_FOURCC=MJPG
-Environment=ROBOT_ARM_ENABLED=1
+Environment=ROBOT_ARM_ENABLED=0
 Environment=OMP_NUM_THREADS=2
 Environment=OPENBLAS_NUM_THREADS=2
 Environment=NUMEXPR_NUM_THREADS=2
-ExecStart=/home/pi/Desktop/Automatic-seed-planting-robot/.venv/bin/python -u run_service.py
+ExecStart=/home/pi/robot_auto/.venv/bin/python -u /home/pi/robot_auto/run_service.py
 Restart=always
 RestartSec=3
 TimeoutStopSec=15

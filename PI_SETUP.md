@@ -3,6 +3,54 @@
 Ghi nhận triển khai cũ được kiểm tra ngày 23/10/2026 trên Raspberry Pi 4 Model B, Raspberry
 Pi OS Bookworm 32-bit (`armhf`), Python 3.11.
 
+## Tự khởi động trên Pi Lite / Debian 13 64-bit
+
+Pi mới dùng `/home/pi/robot_auto`, Python 3.13 và virtualenv `.venv` tạo bằng
+`python3 -m venv --system-site-packages .venv`. Các gói OpenCV, NumPy, Pillow,
+pigpio Python và RPi.GPIO lấy từ apt; các gói web/AI nằm trong
+`requirements-pi-trixie.txt`. Không cài `requirements.txt` chung vào Python
+3.13 vì gói `tflite-runtime` trong đó chưa có wheel phù hợp.
+
+Sau khi cài thư viện Python và binary `/usr/local/bin/pigpiod`, cài hai unit:
+
+```bash
+cd /home/pi/robot_auto
+sudo install -m 644 deploy/pigpiod.service /etc/systemd/system/pigpiod.service
+sudo install -m 644 deploy/cothu-robot.service /etc/systemd/system/cothu-robot.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now pigpiod.service cothu-robot.service
+```
+
+`cothu-robot.service` chạy bằng user `pi`, dùng Python trong `.venv` và gọi
+`run_service.py` để nạp ứng dụng `app.py`, khởi động reader Lidar và Waitress
+ở cổng 80. Không cần đăng nhập SSH, kích hoạt venv hoặc mở terminal lúc bật
+nguồn. Systemd khởi động lại tiến trình nếu tiến trình thoát; điều này không
+phải cơ chế phát hiện mọi trường hợp ứng dụng bị treo. Pigpiod chạy foreground
+dưới systemd và chỉ nhận kết nối cục bộ.
+
+Mẫu service giữ `ROBOT_ARM_ENABLED=0` cho lần lắp đặt đầu tiên. Cổng controller
+trong `deploy/settings_pi.json` vẫn bị vô hiệu hóa; chọn đúng cổng sau khi
+kiểm tra board. Web tự chạy không đồng nghĩa robot tự chạy hành trình.
+
+Kiểm tra và xem log:
+
+```bash
+systemctl is-enabled cothu-robot.service pigpiod.service
+systemctl is-active cothu-robot.service pigpiod.service
+journalctl -u cothu-robot.service -n 60 --no-pager
+sudo systemctl restart cothu-robot.service
+```
+
+Truy cập `http://<IP-cua-Pi>/`. Nếu tải code vào đường dẫn khác, phải sửa cả
+`WorkingDirectory` và `ExecStart` của service theo đúng đường dẫn đó.
+
+Đã kiểm tra trên Pi 4 / Debian 13 / Python 3.13.5 ngày 07/12/2026: hai dịch vụ
+đều `enabled` và `active`; model nạp thành công. Sau reboot, web tự trả HTTP
+200 trước khi đăng nhập SSH; dịch vụ không có lần restart lỗi (`NRestarts=0`).
+IP sau reboot là `192.168.8.101`, tên `control.local` phân giải đúng. IP do DHCP
+cấp có thể thay đổi. Chưa kiểm tra camera/board serial vì chưa có thiết bị USB
+tương ứng được nhận trong lần triển khai này.
+
 ## Vị trí và truy cập
 
 Repository hiện tại: `https://github.com/Hieuthichcode/robot_auto`.
@@ -116,11 +164,11 @@ Kết quả rà soát trên máy phát triển ngày 07/12/2026:
 
 ## An toàn cơ khí
 
-Ghi nhận triển khai cũ đặt `ROBOT_ARM_ENABLED=0`; **file service mẫu trong
-source hiện đặt `ROBOT_ARM_ENABLED=1`**. Khi bằng `1`, lúc Python khởi động,
+Ghi nhận triển khai cũ và file service mẫu đều đặt `ROBOT_ARM_ENABLED=0`.
+Khi bằng `1`, lúc Python khởi động,
 code cánh tay có thể đưa bốn servo về 90 độ. Khi bằng `0`, API cánh tay chạy
 mô phỏng và không phát xung GPIO. Cần đối chiếu biến này với file service thực
-tế trên Pi trước khi cập nhật; lần rà soát này không đổi giá trị trong service.
+tế trên Pi trước khi cập nhật.
 
 Chỉ sau khi đã kiểm tra cơ khí, nguồn và vùng chuyển động, đổi biến này thành
 `1` trong `/etc/systemd/system/cothu-robot.service`, rồi chạy:
