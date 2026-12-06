@@ -90,11 +90,6 @@
       --button-hover-bg: #7b1fa2;
     }
 
-    .button-cyan {
-      --button-bg: #00bcd4;
-      --button-hover-bg: #008ba3;
-    }
-
     .button-blue {
       --button-bg: #1565c0;
       --button-hover-bg: #0d47a1;
@@ -214,7 +209,6 @@
           <button id="btnStop" class="button-danger" disabled>Dừng</button>
           <button id="btnDetection" class="button-success" onclick="goToDetection()">🎯 Detection</button>
           <button id="btnLidar" class="button-purple" onclick="goToLidar()">📡 LIDAR</button>
-          <button id="btnArm" class="button-cyan" onclick="goToArm()">🦾 Cánh tay</button>
           {% if session.get('config_authenticated') %}
           <button id="btnStepper" class="button-blue" onclick="window.location.href='/stepper'">⚙️ Động cơ step</button>
           {% else %}
@@ -736,11 +730,6 @@
     // Chuyển sang trang Cấu hình
     function goToConfig() {
       window.location.href = "/config";
-    }
-
-    // Chuyển sang trang điều khiển cánh tay
-    function goToArm() {
-      window.location.href = "/arm";
     }
 
   </script>

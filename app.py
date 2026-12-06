@@ -38,7 +38,6 @@ from serial_port_probe import (
 import detect_stream
 import Read_lidar
 import config
-import arm_control
 from network_info import get_network_info
 from stepper_control import PigpioStepper, StepperController
 from stepper_routes import create_stepper_blueprint
@@ -52,12 +51,10 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
 )
 
-_gpio_outputs = [config.SERVO_J1_PIN, config.SERVO_J2_PIN,
-                 config.SERVO_J3_PIN, config.SERVO_J4_PIN,
-                 config.STEPPER_EN_PIN, config.STEPPER_STEP_PIN,
+_gpio_outputs = [config.STEPPER_EN_PIN, config.STEPPER_STEP_PIN,
                  config.STEPPER_DIR_PIN]
 if len(set(_gpio_outputs)) != len(_gpio_outputs):
-    raise ValueError("GPIO servo và step không được trùng nhau")
+    raise ValueError("GPIO step/dir/enable không được trùng nhau")
 
 stepper_controller = StepperController(PigpioStepper(
     config.STEPPER_EN_PIN, config.STEPPER_STEP_PIN,
@@ -384,10 +381,6 @@ lidar_monitor.start()
 with open("map.html", "r", encoding="utf-8") as f:
     html_template = f.read()
 
-# Đọc file HTML từ arm_web.html
-with open("arm_web.html", "r", encoding="utf-8") as f:
-    arm_html_template = f.read()
-
 # Đọc file HTML từ detect_web.html
 with open("detect_web.html", "r", encoding="utf-8") as f:
     detect_html_template = f.read()
@@ -456,51 +449,6 @@ def config_logout():
     finally:
         trigger_controller.unregister(clients)
     return redirect(url_for("index"))
-
-@app.route("/arm")
-def arm_page():
-    """Trang điều khiển cánh tay robot (4 servo J1-J4)"""
-    return render_template_string(arm_html_template)
-
-@app.route("/setArmAngles", methods=["POST"])
-def set_arm_angles():
-    """Nhận góc 4 servo J1-J4 từ web, lưu vào shared_data và điều khiển GPIO trực tiếp"""
-    try:
-        j1 = int(float(request.form.get("j1", 90)))
-        j2 = int(float(request.form.get("j2", 90)))
-        j3 = int(float(request.form.get("j3", 90)))
-        j4 = int(float(request.form.get("j4", 90)))
-
-        # Giới hạn trong [0, 180]
-        j1 = max(0, min(180, j1))
-        j2 = max(0, min(180, j2))
-        j3 = max(0, min(180, j3))
-        j4 = max(0, min(180, j4))
-
-        shared_data.set_arm_angles([j1, j2, j3, j4])
-
-        # Điều khiển servo trực tiếp qua GPIO Raspberry Pi
-        arm_control.set_all_angles([j1, j2, j3, j4])
-
-        mode = arm_control.get_mode()
-        if mode == "simulation":
-            return Response(
-                f"[Simulation] J1={j1}° J2={j2}° J3={j3}° J4={j4}°",
-                mimetype="text/plain"
-            )
-        return Response(
-            f"Góc đã gửi ({mode}): J1={j1}° J2={j2}° J3={j3}° J4={j4}°",
-            mimetype="text/plain"
-        )
-    except Exception as e:
-        print(f"[ARM] Error: {e}")
-        return Response(f"Lỗi: {e}", status=500, mimetype="text/plain")
-
-@app.route("/getArmAngles")
-def get_arm_angles():
-    """Trả về góc hiện tại của 4 servo dạng JSON array [j1, j2, j3, j4]"""
-    angles = shared_data.get_arm_angles()
-    return jsonify(angles)
 
 @app.route("/detection")
 def detection_page():
@@ -1005,10 +953,6 @@ if __name__ == "__main__":
     # Khởi động LIDAR
     print("[LIDAR] Auto-starting LIDAR on server startup...")
     Read_lidar.start_lidar_thread(ACTIVE_SERIAL_PORTS["lidar"], LIDAR_BAUDRATE)
-
-    # Khởi động GPIO servo cánh tay
-    print("[ARM] Initializing servo GPIO...")
-    arm_control.init_servos()
 
     mdns = MdnsAdvertiser(FLASK_PORT)
     try:

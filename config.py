@@ -96,16 +96,8 @@ LIDAR_OBSTACLE_DISTANCE = 400  # Khoảng cách phát hiện vật cản (mm)
 LIDAR_DETECTION_ANGLE_MIN = -20  # Góc phát hiện tối thiểu (độ)
 LIDAR_DETECTION_ANGLE_MAX = 20   # Góc phát hiện tối đa (độ)
 
-# =====================================================
-# Servo Cánh tay Robot – GPIO BCM pins (Raspberry Pi)
-# =====================================================
-SERVO_J1_PIN = 17   # GPIO17 (pin 11) – Khớp gốc
-SERVO_J2_PIN = 18   # GPIO18 (pin 12) – Khớp vai
-SERVO_J3_PIN = 27   # GPIO27 (pin 13) – Khớp khuỷu
-SERVO_J4_PIN = 22   # GPIO22 (pin 15) – Khớp cổ tay
-
 # TMC2208 standalone: MS1=GND, MS2=GND for 1/8 microsteps.
-# BCM numbering; EN is active low. These pins do not overlap the servos.
+# BCM numbering; EN is active low.
 STEPPER_EN_PIN = 23    # physical pin 16
 STEPPER_STEP_PIN = 24  # physical pin 18
 STEPPER_DIR_PIN = 25   # physical pin 22

@@ -16,11 +16,8 @@ ultralytics
 tflite-runtime; platform_system == "Linux"
 tensorflow; platform_system == "Windows"
 
-# Raspberry Pi servo backends. arm_control.py prefers pigpio and falls back to
-# RPi.GPIO; both are skipped automatically when installing on Windows.
+# pigpio is used by the stepper/trigger output; skipped automatically on Windows.
 pigpio; platform_system == "Linux"
-RPi.GPIO; platform_system == "Linux" and platform_machine == "armv7l"
-RPi.GPIO; platform_system == "Linux" and platform_machine == "aarch64"
 
 # tkinter is used only by test.py and is part of Python on Windows. On
 # Raspberry Pi OS/Debian it must be installed by apt (package python3-tk),

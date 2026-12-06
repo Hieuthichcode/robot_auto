@@ -132,9 +132,8 @@ class SerialData:
         self.lidar_obstacle_detected = False
         self.lidar_min_distance = float('inf')
         self.lidar_data_valid = False
-        # Lệnh di chuyển và góc servo — giao tiếp với unified sender thread
+        # Lệnh di chuyển — giao tiếp với unified sender thread
         self.move_cmd = AUTO_MOVE_STOP
-        self.arm_angles = [90, 90, 90, 90]  # J1,J2,J3,J4
 
     def update(self, data: dict):
         with self.lock:
@@ -276,16 +275,6 @@ class SerialData:
         """Lấy lệnh di chuyển hiện tại"""
         with self.lock:
             return self.move_cmd
-
-    def set_arm_angles(self, angles):
-        """Cập nhật 4 góc servo cánh tay [J1, J2, J3, J4]"""
-        with self.lock:
-            self.arm_angles = [int(a) for a in angles]
-
-    def get_arm_angles(self):
-        """Lấy 4 góc servo cánh tay"""
-        with self.lock:
-            return list(self.arm_angles)
 
 def start_serial_thread(shared_data: SerialData, port=SERIAL_PORT):
     """Luồng đọc dữ liệu GPS và góc quay từ ESP32"""

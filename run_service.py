@@ -10,7 +10,6 @@ from app import (
     MdnsAdvertiser,
     Read_lidar,
     app,
-    arm_control,
     control_link,
     stepper_controller,
     trigger_controller,
@@ -23,7 +22,6 @@ def main():
         ACTIVE_SERIAL_PORTS["lidar"],
         LIDAR_BAUDRATE,
     )
-    arm_control.init_servos()
     mdns = MdnsAdvertiser(FLASK_PORT)
     try:
         try:
@@ -47,7 +45,6 @@ def main():
                 print(f"[SERVICE] GPIO cleanup error: {exc}")
         control_link.stop()
         Read_lidar.stop_lidar()
-        arm_control.cleanup()
         try:
             mdns.stop()
         except Exception as exc:

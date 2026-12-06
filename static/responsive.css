@@ -70,23 +70,6 @@ h1, h2, h3, p, .port-status, .status-message { overflow-wrap: anywhere; }
 .page-lidar .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .page-lidar .stat-card { min-width: 0; }
 
-/* Servo controls have larger touch targets without changing commands. */
-.page-arm .servo-label-row { gap: 12px; }
-.page-arm .servo-label-row > :first-child { min-width: 0; }
-.page-arm .angle-display { flex-shrink: 0; }
-.page-arm .angle-preset-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.page-arm .preset-btn { min-width: 0; padding: 8px 2px; font-size: 14px; }
-.page-arm .slider-row { min-height: 48px; }
-.page-arm input[type="range"] { min-width: 0; width: 100%; touch-action: pan-y; }
-.page-arm input[type="range"]::-webkit-slider-thumb { width: 30px; height: 30px; }
-.page-arm input[type="range"]::-moz-range-thumb { width: 30px; height: 30px; }
-.page-arm .toggle-switch { flex-shrink: 0; height: 44px; }
-.page-arm .toggle-knob { top: 11px; bottom: 11px; }
-.page-arm .toggle-switch:focus-within { outline: 3px solid #e68a00; outline-offset: 3px; }
-.page-arm .status-bar { overflow-wrap: anywhere; }
-.page-arm .lidar-badge { max-width: 100%; overflow-wrap: anywhere; }
-.page-arm .dot { flex-shrink: 0; }
-
 .page-stepper #back { display: inline-flex; align-items: center; min-height: 44px; }
 .page-stepper #status, .page-stepper #triggerStatus { overflow-wrap: anywhere; }
 .page-stepper .jog, .page-stepper #trigger {
@@ -126,10 +109,6 @@ h1, h2, h3, p, .port-status, .status-message { overflow-wrap: anywhere; }
     .page-lidar .controls button { flex: 1 1 120px; padding: 10px; font-size: 16px; }
     .page-lidar .stat-card { padding: 10px 6px; }
     .page-lidar .stat-card .value { font-size: 20px; overflow-wrap: anywhere; }
-
-    .page-arm { padding: 12px; }
-    .page-arm .btn-row .btn { flex: 1 1 100%; }
-    .page-arm .servo-desc { font-size: 14px; }
 
     .page-stepper { padding: 12px; }
     .page-stepper main { margin: 0 auto; padding: 18px; }

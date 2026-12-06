@@ -1,6 +1,6 @@
 # Raspberry Pi 4, Debian 13 arm64, Python 3.13.
 # Create the venv with --system-site-packages after installing via apt:
-# python3-opencv python3-numpy python3-pil python3-pigpio python3-rpi.gpio
+# python3-opencv python3-numpy python3-pil python3-pigpio
 Flask
 waitress>=3,<4
 pyserial

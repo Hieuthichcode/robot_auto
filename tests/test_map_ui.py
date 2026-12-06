@@ -28,7 +28,6 @@ def test_main_buttons_share_hover_behavior_without_inline_backgrounds():
         "btnStop": "button-danger",
         "btnDetection": "button-success",
         "btnLidar": "button-purple",
-        "btnArm": "button-cyan",
         "btnStepper": "button-blue",
         "btnAdminLogin": "button-blue",
         "btnConfig": "button-warning",

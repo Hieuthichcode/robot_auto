@@ -28,7 +28,7 @@ nguồn. Systemd khởi động lại tiến trình nếu tiến trình thoát; 
 phải cơ chế phát hiện mọi trường hợp ứng dụng bị treo. Pigpiod chạy foreground
 dưới systemd và chỉ nhận kết nối cục bộ.
 
-Mẫu service giữ `ROBOT_ARM_ENABLED=0` cho lần lắp đặt đầu tiên. Cổng controller
+Cổng controller
 trong `deploy/settings_pi.json` vẫn bị vô hiệu hóa; chọn đúng cổng sau khi
 kiểm tra board. Web tự chạy không đồng nghĩa robot tự chạy hành trình.
 
@@ -164,20 +164,6 @@ Kết quả rà soát trên máy phát triển ngày 07/12/2026:
 
 ## An toàn cơ khí
 
-Ghi nhận triển khai cũ và file service mẫu đều đặt `ROBOT_ARM_ENABLED=0`.
-Khi bằng `1`, lúc Python khởi động,
-code cánh tay có thể đưa bốn servo về 90 độ. Khi bằng `0`, API cánh tay chạy
-mô phỏng và không phát xung GPIO. Cần đối chiếu biến này với file service thực
-tế trên Pi trước khi cập nhật.
-
-Chỉ sau khi đã kiểm tra cơ khí, nguồn và vùng chuyển động, đổi biến này thành
-`1` trong `/etc/systemd/system/cothu-robot.service`, rồi chạy:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart cothu-robot.service
-```
-
 AUTO đã được triển khai ở phía Python và firmware ESP32 với ba lệnh rời rạc:
 đi thẳng, quay trái tại chỗ và quay phải tại chỗ. Route chỉ được nhận khi
 controller đã kết nối/nhận diện firmware v2, IMU còn tươi và LIDAR hợp lệ/không có vật cản;
@@ -211,7 +197,7 @@ nguồn/firmware và kiểm thử với bánh được kê.
 Chưa kiểm thử camera Ugreen trực tiếp trên Pi. Cần xác nhận video node, chế độ
 ảnh hỗ trợ và FPS thực tế bằng quy trình dưới đây.
 
-LIDAR đã kết nối và cho dữ liệu tươi. Controller và chuyển động servo phải được
+LIDAR đã kết nối và cho dữ liệu tươi. Controller phải được
 kiểm tra lại sau khi xử lý nguồn/firmware của controller.
 
 Vì web điều khiển đang phục vụ trong mạng LAN và cấu hình đăng nhập còn đơn
@@ -296,7 +282,7 @@ Các số BCM được cấu hình ở cuối `config.py`, khác số chân vậ
 | DIR | 25 | 22 |
 | GND logic | GND | 20 |
 
-Ba GPIO nằm gần nhau và không trùng BCM17/18/27/22 của servo. Nối chung mass
+Ba GPIO nằm gần nhau. Nối chung mass
 logic. Nếu module cho phép, dùng VCC_IO 3,3V để khớp GPIO Pi; nguồn động cơ
 VM dùng nguồn phù hợp với motor/module, không lấy từ GPIO. Đặt điện trở kéo lên
 EN về VCC_IO (ví dụ 10 kΩ) để driver không tự bật khi Pi boot hoặc GPIO còn là
@@ -330,8 +316,7 @@ Các xung được gửi bằng waveform hữu hạn khoảng 100 ms và kết t
 EN=HIGH, thay vì PWM lặp vô hạn. Nếu tiến trình Python bị dừng đột ngột, waveform
 đang chạy vẫn có điểm kết thúc. Cơ chế này dành cho jog tốc độ thấp; ngắt EN giữa
 burst có thể tạo khoảng nghỉ nhỏ. Module sở hữu kênh waveform chung của pigpio,
-không chạy ứng dụng khác phát `wave_*`/`hardware_PWM` cùng lúc. Servo hiện tại
-dùng `set_servo_pulsewidth` riêng. Xem [API pigpio](https://abyz.me.uk/rpi/pigpio/python.html#wave_send_once).
+không chạy ứng dụng khác phát `wave_*`/`hardware_PWM` cùng lúc. Xem [API pigpio](https://abyz.me.uk/rpi/pigpio/python.html#wave_send_once).
 
 Đã có test giả lập backend và Flask để kiểm tra quyền truy cập, lệnh cũ,
 timeout, đổi chiều, đăng xuất và waveform hữu hạn. Chưa thử motor thật trên Pi.
