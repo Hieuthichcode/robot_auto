@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>⚙️ Cấu hình hệ thống</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .header h1 {
+            color: #667eea;
+            font-size: 2em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            color: #666;
+            font-size: 0.9em;
+        }
+
+        .config-section {
+            background: white;
+            padding: 25px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            margin-bottom: 20px;
+        }
+
+        .config-section h2 {
+            color: #667eea;
+            font-size: 1.5em;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 10px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 8px;
+            font-size: 0.95em;
+        }
+
+        .form-group .description {
+            font-size: 0.85em;
+            color: #666;
+            margin-bottom: 8px;
+            font-style: italic;
+        }
+
+        .form-group input[type="number"],
+        .form-group input[type="text"],
+        .form-group select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 1em;
+            transition: border-color 0.3s;
+        }
+
+        .form-group input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .input-with-unit {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .input-with-unit input {
+            flex: 1;
+        }
+
+        .unit {
+            font-weight: bold;
+            color: #667eea;
+            min-width: 60px;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 15px;
+            margin-top: 30px;
+        }
+
+        .btn {
+            flex: 1;
+            padding: 15px;
+            border: none;
+            border-radius: 8px;
+            font-size: 1.1em;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+        }
+
+        .btn-save {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .btn-reset {
+            background: #ff6b6b;
+            color: white;
+        }
+
+        .btn-back {
+            background: #6c757d;
+            color: white;
+        }
+
+        .status-message {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .status-message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status-message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .current-value {
+            display: inline-block;
+            background: #f0f0f0;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 0.85em;
+            color: #666;
+            margin-left: 10px;
+        }
+
+        .serial-row {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .serial-row select {
+            flex: 1;
+        }
+
+        .btn-test {
+            flex: 0 0 auto;
+            padding: 12px 16px;
+            border: none;
+            border-radius: 8px;
+            background: #009688;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .btn-test:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .port-status {
+            display: block;
+            min-height: 20px;
+            margin-top: 8px;
+            font-size: 0.88em;
+            font-weight: 600;
+        }
+
+        .port-status.testing { color: #856404; }
+        .port-status.success { color: #155724; }
+        .port-status.error { color: #721c24; }
+
+        .feature-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 20px;
+            padding: 14px 0;
+        }
+
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 58px;
+            height: 32px;
+            flex: 0 0 auto;
+        }
+
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider {
+            position: absolute;
+            inset: 0;
+            cursor: pointer;
+            background: #b0bec5;
+            border-radius: 32px;
+            transition: 0.25s;
+        }
+
+        .slider::before {
+            content: "";
+            position: absolute;
+            width: 24px;
+            height: 24px;
+            left: 4px;
+            top: 4px;
+            background: white;
+            border-radius: 50%;
+            transition: 0.25s;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+        }
+
+        .switch input:checked + .slider { background: #2e7d32; }
+        .switch input:checked + .slider::before { transform: translateX(26px); }
+        .switch input:focus + .slider { box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.2); }
+
+        @media (max-width: 600px) {
+            .button-group {
+                flex-direction: column;
+            }
+            
+            .header h1 {
+                font-size: 1.5em;
+            }
+        }
+    </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='responsive.css') }}?v=1">
+</head>
+<body class="page-config">
+    <div class="container">
+        <div class="header">
+            <h1>⚙️ Cấu hình hệ thống</h1>
+            <p>Điều chỉnh các thông số hoạt động của xe tự hành</p>
+        </div>
+
+        <div id="statusMessage" class="status-message"></div>
+
+        <!-- Serial ports -->
+        <div class="config-section">
+            <h2>🔌 Cổng COM thiết bị</h2>
+            <div class="description" style="margin-bottom: 20px;">
+                Khi chọn cổng, hệ thống sẽ tự kiểm tra định dạng dữ liệu để tránh gán nhầm thiết bị.
+                Thay đổi cổng chỉ có hiệu lực sau khi lưu vĩnh viễn và khởi động lại ứng dụng.
+            </div>
+
+            <div class="form-group">
+                <label for="gpsImuPort">GPS/IMU</label>
+                <div class="serial-row">
+                    <select id="gpsImuPort" onchange="testSerialPort('gps_imu', 'gpsImuPort', 'gpsImuPortStatus', this.nextElementSibling)"></select>
+                    <button class="btn-test" type="button" onclick="testSerialPort('gps_imu', 'gpsImuPort', 'gpsImuPortStatus', this)">Kiểm tra</button>
+                </div>
+                <span id="gpsImuPortStatus" class="port-status"></span>
+            </div>
+
+            <div class="form-group">
+                <label for="controlPort">ESP32 điều khiển chính</label>
+                <div class="serial-row">
+                    <select id="controlPort" onchange="testSerialPort('controller', 'controlPort', 'controlPortStatus', this.nextElementSibling)"></select>
+                    <button class="btn-test" type="button" onclick="testSerialPort('controller', 'controlPort', 'controlPortStatus', this)">Kiểm tra</button>
+                </div>
+                <span id="controlPortStatus" class="port-status"></span>
+            </div>
+
+            <div class="form-group">
+                <label for="lidarPort">Lidar</label>
+                <div class="serial-row">
+                    <select id="lidarPort" onchange="testSerialPort('lidar', 'lidarPort', 'lidarPortStatus', this.nextElementSibling)"></select>
+                    <button class="btn-test" type="button" onclick="testSerialPort('lidar', 'lidarPort', 'lidarPortStatus', this)">Kiểm tra</button>
+                </div>
+                <span id="lidarPortStatus" class="port-status"></span>
+            </div>
+
+            <button class="btn-test" type="button" onclick="loadConfig()">Làm mới danh sách cổng</button>
+        </div>
+
+        <!-- 2D image processing -->
+        <div class="config-section">
+            <h2>🖼️ Xử lý ảnh 2D</h2>
+            <div class="feature-toggle-row">
+                <div>
+                    <label for="image2dEnabled">Cho phép chọn ảnh từ máy tính</label>
+                    <div class="description">
+                        Khi bật, trang Detection sẽ hiện nút chọn ảnh và xử lý bằng cùng model,
+                        confidence và NMS như camera thời gian thực. Thay đổi có hiệu lực ngay sau khi lưu.
+                    </div>
+                </div>
+                <label class="switch" aria-label="Bật hoặc tắt xử lý ảnh 2D">
+                    <input type="checkbox" id="image2dEnabled">
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <div class="form-group">
+                <label for="detectionConfidenceThreshold">Ngưỡng phát hiện (Confidence)</label>
+                <div class="description">
+                    Chỉ giữ kết quả có object confidence × class confidence lớn hơn hoặc bằng giá trị này.
+                </div>
+                <div class="input-with-unit">
+                    <input type="number" id="detectionConfidenceThreshold" step="0.01" min="0" max="1" required>
+                    <span class="unit">0–1</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="detectionIouThreshold">Ngưỡng IoU (NMS)</label>
+                <div class="description">
+                    Điều khiển mức chồng lấn khi loại bỏ các khung phát hiện trùng nhau.
+                </div>
+                <div class="input-with-unit">
+                    <input type="number" id="detectionIouThreshold" step="0.01" min="0" max="1" required>
+                    <span class="unit">0–1</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Navigation Settings -->
+        <div class="config-section">
+            <h2>🚗 Cấu hình điều khiển</h2>
+            
+            <div class="form-group">
+                <label for="timePerMeter">Thời gian di chuyển mỗi mét</label>
+                <div class="description">Thời gian trung bình xe đi hết 1 mét (giây)</div>
+                <div class="input-with-unit">
+                    <input type="number" id="timePerMeter" step="0.1" min="0.1">
+                    <span class="unit">giây</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Default GPS location -->
+        <div class="config-section">
+            <h2>📍 Tọa độ mặc định</h2>
+
+            <div class="form-group">
+                <label for="defaultLatitude">Vĩ độ mặc định</label>
+                <div class="description">Được sử dụng khi GPS chưa có tín hiệu hợp lệ</div>
+                <div class="input-with-unit">
+                    <input type="number" id="defaultLatitude" step="0.000001" min="-90" max="90" required>
+                    <span class="unit">°</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="defaultLongitude">Kinh độ mặc định</label>
+                <div class="description">Được sử dụng khi GPS chưa có tín hiệu hợp lệ</div>
+                <div class="input-with-unit">
+                    <input type="number" id="defaultLongitude" step="0.000001" min="-180" max="180" required>
+                    <span class="unit">°</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- LIDAR Settings -->
+        <div class="config-section">
+            <h2>📡 Cấu hình LIDAR</h2>
+            
+            <div class="form-group">
+                <label for="lidarMaxPoints">Số điểm LIDAR tối đa</label>
+                <div class="description">Số lượng điểm tối đa lưu trữ trong bộ nhớ</div>
+                <div class="input-with-unit">
+                    <input type="number" id="lidarMaxPoints" step="100" min="100">
+                    <span class="unit">điểm</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="lidarDotLifetime">Thời gian hiển thị điểm</label>
+                <div class="description">Thời gian mỗi điểm LIDAR hiển thị trên radar (giây)</div>
+                <div class="input-with-unit">
+                    <input type="number" id="lidarDotLifetime" step="0.1" min="0.1">
+                    <span class="unit">giây</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- LIDAR Obstacle Detection -->
+        <div class="config-section">
+            <h2>⚠️ Phát hiện vật cản</h2>
+            
+            <div class="form-group">
+                <label for="obstacleDistance">Khoảng cách cảnh báo</label>
+                <div class="description">Khoảng cách tối thiểu để kích hoạt cảnh báo vật cản</div>
+                <div class="input-with-unit">
+                    <input type="number" id="obstacleDistance" step="10" min="50">
+                    <span class="unit">mm</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="detectionAngleMin">Góc phát hiện tối thiểu</label>
+                <div class="description">Góc bắt đầu vùng phát hiện (âm = bên trái)</div>
+                <div class="input-with-unit">
+                    <input type="number" id="detectionAngleMin" step="1" min="-180" max="180">
+                    <span class="unit">độ</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="detectionAngleMax">Góc phát hiện tối đa</label>
+                <div class="description">Góc kết thúc vùng phát hiện (dương = bên phải)</div>
+                <div class="input-with-unit">
+                    <input type="number" id="detectionAngleMax" step="1" min="-180" max="180">
+                    <span class="unit">độ</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Buttons -->
+        <div class="button-group">
+            <button class="btn btn-save" onclick="saveConfigRuntime()">💾 Lưu vào bộ nhớ</button>
+            <button class="btn btn-save" onclick="saveConfigPermanent()" style="background: linear-gradient(135deg, #2ecc71 0%, #27ae60 100%);">💿 Lưu vĩnh viễn</button>
+        </div>
+        <div class="button-group" style="margin-top: 10px;">
+            <button class="btn btn-reset" onclick="resetToDefault()">🔄 Reset mặc định</button>
+            <button class="btn btn-back" onclick="goBack()">⬅️ Quay lại</button>
+        </div>
+        <div class="button-group" style="margin-top: 10px;">
+            <button class="btn btn-back" onclick="window.location.href='/stepper'">⚙️ Điều khiển động cơ step</button>
+        </div>
+        <form action="/config/logout" method="post" style="margin-top: 10px;">
+            <button class="btn btn-back" type="submit" style="width: 100%;">🔒 Đăng xuất cấu hình</button>
+        </form>
+    </div>
+
+    <script>
+        // Load current config and available serial ports when page loads
+        window.addEventListener('DOMContentLoaded', loadConfig);
+
+        function loadConfig() {
+            console.log('🔄 Loading config from server...');
+            Promise.all([
+                fetch('/getConfig').then(response => response.json()),
+                fetch('/listSerialPorts').then(response => response.json())
+            ])
+                .then(([config, serialData]) => {
+                    console.log('📥 Received config:', config);
+                    populatePortSelect('gpsImuPort', serialData.ports, config.GPS_IMU_PORT);
+                    populatePortSelect('controlPort', serialData.ports, config.CONTROL_PORT);
+                    populatePortSelect('lidarPort', serialData.ports, config.LIDAR_PORT);
+                    document.getElementById('timePerMeter').value = config.TIME_PER_METER_SEC;
+                    document.getElementById('defaultLatitude').value = config.DEFAULT_LATITUDE;
+                    document.getElementById('defaultLongitude').value = config.DEFAULT_LONGITUDE;
+                    document.getElementById('lidarMaxPoints').value = config.LIDAR_MAX_POINTS;
+                    document.getElementById('lidarDotLifetime').value = config.LIDAR_DOT_LIFETIME;
+                    document.getElementById('obstacleDistance').value = config.LIDAR_OBSTACLE_DISTANCE;
+                    document.getElementById('detectionAngleMin').value = config.LIDAR_DETECTION_ANGLE_MIN;
+                    document.getElementById('detectionAngleMax').value = config.LIDAR_DETECTION_ANGLE_MAX;
+                    document.getElementById('image2dEnabled').checked = Boolean(config.IMAGE_2D_ENABLED);
+                    document.getElementById('detectionConfidenceThreshold').value = config.DETECTION_CONFIDENCE_THRESHOLD;
+                    document.getElementById('detectionIouThreshold').value = config.DETECTION_IOU_THRESHOLD;
+                    console.log('✅ Config loaded successfully');
+                })
+                .catch(error => {
+                    console.error('❌ Error loading config:', error);
+                    showMessage('Lỗi khi tải cấu hình: ' + error, 'error');
+                });
+        }
+
+        function populatePortSelect(selectId, ports, selectedPort) {
+            const select = document.getElementById(selectId);
+            select.innerHTML = '';
+            const knownPorts = new Set(ports.map(port => port.device.toUpperCase()));
+            if (selectedPort && !knownPorts.has(selectedPort.toUpperCase())) {
+                ports = [{
+                    device: selectedPort,
+                    description: 'Đã cấu hình nhưng hiện không kết nối'
+                }, ...ports];
+            }
+            ports.forEach(port => {
+                const option = document.createElement('option');
+                option.value = port.device;
+                option.textContent = `${port.device} — ${port.description}`;
+                select.appendChild(option);
+            });
+            select.value = selectedPort;
+        }
+
+        async function testSerialPort(deviceType, selectId, statusId, button) {
+            const port = document.getElementById(selectId).value;
+            const status = document.getElementById(statusId);
+            if (!port) {
+                status.textContent = 'Không có cổng COM để kiểm tra';
+                status.className = 'port-status error';
+                return;
+            }
+
+            status.textContent = `Đang kiểm tra ${port}...`;
+            status.className = 'port-status testing';
+            button.disabled = true;
+            try {
+                const response = await fetch('/testSerialPort', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({device_type: deviceType, port})
+                });
+                const result = await response.json();
+                status.textContent = result.success
+                    ? `✅ ${result.message}`
+                    : `❌ ${result.message}`;
+                status.className = `port-status ${result.success ? 'success' : 'error'}`;
+            } catch (error) {
+                status.textContent = `❌ Không thể kiểm tra: ${error}`;
+                status.className = 'port-status error';
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        function saveConfigRuntime() {
+            const config = getConfigValues();
+            console.log('📤 Saving to RUNTIME (temporary):', config);
+
+            fetch('/saveConfigRuntime', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(config)
+            })
+            .then(response => response.json())
+            .then(result => {
+                console.log('📥 Server response:', result);
+                if (result.success) {
+                    const suffix = result.restart_required
+                        ? ' Cổng COM mới cần lưu vĩnh viễn và khởi động lại ứng dụng.'
+                        : '';
+                    showMessage('✅ Đã lưu vào bộ nhớ (tạm thời, mất khi restart server).' + suffix, 'success');
+                } else {
+                    showMessage('❌ Lỗi: ' + result.message, 'error');
+                }
+            })
+            .catch(error => {
+                console.error('❌ Error saving config:', error);
+                showMessage('❌ Lỗi khi lưu cấu hình: ' + error, 'error');
+            });
+        }
+
+        function saveConfigPermanent() {
+            const config = getConfigValues();
+            console.log('📤 Saving to settings.json (permanent):', config);
+
+            fetch('/saveConfigPermanent', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(config)
+            })
+            .then(response => response.json())
+            .then(result => {
+                console.log('📥 Server response:', result);
+                if (result.success) {
+                    const suffix = result.restart_required
+                        ? ' Hãy khởi động lại ứng dụng để dùng cổng COM mới.'
+                        : '';
+                    showMessage('✅ Đã lưu vĩnh viễn vào settings.json!' + suffix, 'success');
+                } else {
+                    showMessage('❌ Lỗi: ' + result.message, 'error');
+                }
+            })
+            .catch(error => {
+                console.error('❌ Error saving config:', error);
+                showMessage('❌ Lỗi khi lưu cấu hình: ' + error, 'error');
+            });
+        }
+
+        function getConfigValues() {
+            return {
+                GPS_IMU_PORT: document.getElementById('gpsImuPort').value,
+                CONTROL_PORT: document.getElementById('controlPort').value,
+                LIDAR_PORT: document.getElementById('lidarPort').value,
+                TIME_PER_METER_SEC: parseFloat(document.getElementById('timePerMeter').value),
+                DEFAULT_LATITUDE: parseFloat(document.getElementById('defaultLatitude').value),
+                DEFAULT_LONGITUDE: parseFloat(document.getElementById('defaultLongitude').value),
+                LIDAR_MAX_POINTS: parseInt(document.getElementById('lidarMaxPoints').value),
+                LIDAR_DOT_LIFETIME: parseFloat(document.getElementById('lidarDotLifetime').value),
+                LIDAR_OBSTACLE_DISTANCE: parseInt(document.getElementById('obstacleDistance').value),
+                LIDAR_DETECTION_ANGLE_MIN: parseInt(document.getElementById('detectionAngleMin').value),
+                LIDAR_DETECTION_ANGLE_MAX: parseInt(document.getElementById('detectionAngleMax').value),
+                IMAGE_2D_ENABLED: document.getElementById('image2dEnabled').checked,
+                DETECTION_CONFIDENCE_THRESHOLD: parseFloat(document.getElementById('detectionConfidenceThreshold').value),
+                DETECTION_IOU_THRESHOLD: parseFloat(document.getElementById('detectionIouThreshold').value)
+            };
+        }
+
+        function resetToDefault() {
+            if (confirm('⚠️ Bạn có chắc muốn reset về cấu hình mặc định không?')) {
+                fetch('/resetConfig', { method: 'POST' })
+                    .then(response => response.json())
+                    .then(result => {
+                        if (result.success) {
+                            showMessage('✅ Đã reset về cấu hình mặc định!', 'success');
+                            loadConfig();
+                        } else {
+                            showMessage('❌ Lỗi: ' + result.message, 'error');
+                        }
+                    })
+                    .catch(error => {
+                        showMessage('❌ Lỗi khi reset: ' + error, 'error');
+                    });
+            }
+        }
+
+        function showMessage(message, type) {
+            const msgDiv = document.getElementById('statusMessage');
+            msgDiv.textContent = message;
+            msgDiv.className = 'status-message ' + type;
+            msgDiv.style.display = 'block';
+            
+            setTimeout(() => {
+                msgDiv.style.display = 'none';
+            }, 5000);
+        }
+
+        function goBack() {
+            window.location.href = '/';
+        }
+    </script>
+</body>
+</html>

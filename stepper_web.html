@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Điều khiển động cơ step</title>
+  <style>
+    * { box-sizing:border-box; } body { margin:0; padding:24px; background:#eef2f8; color:#203047; font-family:Arial,sans-serif; }
+    main { max-width:720px; margin:32px auto; padding:28px; background:white; border-radius:16px; box-shadow:0 8px 32px #20304718; }
+    h1 { font-size:26px; } p { line-height:1.6; } a { color:#1769c2; }
+    .controls { display:flex; gap:16px; margin:24px 0; }
+    button { font:inherit; padding:20px; border:0; border-radius:10px; cursor:pointer; }
+    .jog { flex:1; background:#1769c2; color:white; font-size:24px; touch-action:none; user-select:none; }
+    #trigger { touch-action:none; user-select:none; background:#087f67; color:white; }
+    #trigger.held { background:#045443; }
+    .jog:active,.jog.held { background:#0a4382; } button:disabled { opacity:.5; cursor:not-allowed; }
+    #stop { width:100%; background:#b92333; color:white; } #trigger { width:100%; margin-top:16px; }
+    #status { min-height:50px; padding:14px; background:#f1f5fa; border-radius:8px; }
+    .note { font-size:14px; color:#536578; } form { margin-top:24px; }
+  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='responsive.css') }}?v=1">
+</head>
+<body class="page-stepper"><main>
+  <a id="back" href="/">← Trang chính</a>
+  <h1>Điều khiển động cơ step</h1>
+  <p>TMC2208 · Chia bước 1/8<br>Nhấn giữ Tiến hoặc Lùi để chạy. Nhả nút để dừng.</p>
+  <div id="status" role="status" aria-live="polite">Sẵn sàng nhận lệnh</div>
+  <div class="controls">
+    <button type="button" class="jog" data-direction="forward">▲ Tiến</button>
+    <button type="button" class="jog" data-direction="reverse">▼ Lùi</button>
+  </div>
+  <button type="button" id="stop">Dừng động cơ</button>
+  <button type="button" id="trigger">Nhấn giữ để kích tín hiệu 5V</button>
+  <p class="note" id="triggerNote">Nhấn để bật, thả để tắt. Tín hiệu xuất ở Nano A2 qua ESP32. Trạng thái hiển thị là lệnh gửi, chưa có phản hồi xác nhận từ Nano.</p>
+  <div id="triggerStatus" role="status" aria-live="polite">Lệnh kích đang tắt</div>
+  <form method="post" action="/stepper/logout">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Đăng xuất quản trị</button>
+  </form>
+</main>
+<script>
+  const clientId = {{ client_id | tojson }};
+  const csrf = {{ csrf_token | tojson }};
+
+  function holdControl(endpoint, buttons, statusBox, isTrigger = false) {
+    let sequence = 0, generation = 0, held = null, timer = null;
+    const off = isTrigger ? false : 'stop';
+    const idleText = isTrigger ? 'Lệnh kích đang tắt' : 'Đã dừng động cơ';
+    function payload(value, renew = false) {
+      return {client_id:clientId, sequence:++sequence, renew,
+        ...(isTrigger ? {active:value} : {direction:value})};
+    }
+    async function send(value, renew = false) {
+      const body = payload(value, renew);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1500);
+      try {
+        const response = await fetch(endpoint, {
+          method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+          body:JSON.stringify(body), signal:controller.signal, keepalive:value === off
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || 'Không thể gửi lệnh');
+        return result;
+      } finally { clearTimeout(timeout); }
+    }
+    function stop(beacon = false, reason = null) {
+      generation++;
+      clearTimeout(timer);
+      held = null;
+      buttons.forEach(button => button.classList.remove('held'));
+      statusBox.textContent = reason || 'Đang tắt…';
+      if (beacon) {
+        const body = payload(off);
+        delete body.renew;
+        body.csrf_token = csrf;
+        navigator.sendBeacon(endpoint, new URLSearchParams(body));
+        return;
+      }
+      const stoppedGeneration = generation;
+      send(off).then(() => {
+        if (generation === stoppedGeneration) statusBox.textContent = reason || idleText;
+      }).catch(() => {
+        if (generation === stoppedGeneration) statusBox.textContent = reason || 'Mất kết nối. Đầu ra tự tắt khi hết thời hạn lệnh.';
+      });
+    }
+    async function keepRunning(button, activeGeneration, renew = false) {
+      if (held !== button || generation !== activeGeneration) return;
+      try {
+        const state = await send(isTrigger ? true : button.dataset.direction, renew);
+        if (held !== button || generation !== activeGeneration) return;
+        statusBox.textContent = isTrigger ? 'Đang gửi lệnh kích Nano A2 — thả nút để tắt'
+          : (button.dataset.direction === 'forward' ? 'Đang tiến' : 'Đang lùi') + ` · ${state.pulse_hz} xung/giây trong burst`;
+        timer = setTimeout(() => keepRunning(button, activeGeneration, true), 150);
+      } catch (error) {
+        if (generation === activeGeneration) stop(false, error.message);
+      }
+    }
+    function begin(button) {
+      if (held || document.hidden) return;
+      held = button;
+      button.classList.add('held');
+      keepRunning(button, ++generation);
+    }
+    buttons.forEach(button => {
+      button.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        button.setPointerCapture(event.pointerId);
+        begin(button);
+      });
+      ['pointerup','pointercancel','lostpointercapture'].forEach(name => button.addEventListener(name, () => {
+        if (held === button) stop();
+      }));
+      button.addEventListener('keydown', event => {
+        if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); if (!event.repeat) begin(button); }
+      });
+      button.addEventListener('keyup', event => {
+        if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); if (held === button) stop(); }
+      });
+      button.addEventListener('blur', () => { if (held === button) stop(); });
+      button.addEventListener('contextmenu', event => event.preventDefault());
+    });
+    return {stop, isHeld: () => held !== null};
+  }
+
+  const motor = holdControl('/stepper/command', [...document.querySelectorAll('.jog')], document.getElementById('status'));
+  const trigger = holdControl('/stepper/trigger', [document.getElementById('trigger')], document.getElementById('triggerStatus'), true);
+  const stopAll = (beacon = false) => { motor.stop(beacon); trigger.stop(beacon); };
+  document.getElementById('stop').addEventListener('click', () => stopAll());
+  document.getElementById('back').addEventListener('click', () => stopAll(true));
+  document.querySelector('form').addEventListener('submit', () => stopAll(true));
+  window.addEventListener('blur', () => { if (motor.isHeld() || trigger.isHeld()) stopAll(); });
+  window.addEventListener('pagehide', () => stopAll(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(true); });
+</script>
+</body>
+</html>
