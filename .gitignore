@@ -7,6 +7,7 @@ __pycache__/
 .venv/
 venv/
 .env
+config.local.json
 
 # Runtime logs and operating-system metadata
 *.log

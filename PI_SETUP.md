@@ -7,9 +7,20 @@ Pi OS Bookworm 32-bit (`armhf`), Python 3.11.
 
 Repository hiện tại: `https://github.com/Hieuthichcode/robot_auto`.
 Nội dung `GPS_RASPI` nằm ngay ở thư mục gốc repository. Bản xuất bản này
-không chứa Google Maps API key; đặt biến môi trường `GOOGLE_MAPS_API_KEY`
-trước khi chạy ứng dụng để dùng bản đồ. Camera, Lidar và các trang điều khiển
-không cần key bản đồ.
+không chứa Google Maps API key. Có thể lưu key trong file cấu hình riêng:
+
+1. Sao chép `config.local.example.json` thành `config.local.json` cùng thư mục
+   với `config.py` và `app.py`.
+2. Điền key vào trường `GOOGLE_MAPS_API_KEY`, giữ nguyên định dạng JSON.
+3. Khởi động lại ứng dụng hoặc service.
+
+`config.py` tự đọc file này theo vị trí mã nguồn, không phụ thuộc thư mục chạy.
+`config.local.json` được Git bỏ qua; cần chuyển riêng file này từ PC sang Pi
+hoặc điền key trên Pi. Không dùng `git add -f` để đưa file này vào repository.
+Camera, Lidar và các trang điều khiển không cần key bản đồ.
+
+Biến môi trường `GOOGLE_MAPS_API_KEY` vẫn được hỗ trợ và được ưu tiên hơn file
+cấu hình (kể cả khi biến được đặt thành chuỗi rỗng).
 
 Trên Pi dùng service, thêm biến này bằng `sudo systemctl edit cothu-robot.service`:
 

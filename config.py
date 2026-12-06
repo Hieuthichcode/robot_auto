@@ -1,4 +1,23 @@
+import json
 import os
+from pathlib import Path
+
+
+def _load_google_maps_api_key():
+    # Environment takes precedence; local credentials are never tracked by Git.
+    value = os.environ.get("GOOGLE_MAPS_API_KEY")
+    if value is not None:
+        return value.strip()
+    path = Path(__file__).resolve().with_name("config.local.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError):
+        raise ValueError("Không đọc được config.local.json; kiểm tra quyền đọc và định dạng JSON") from None
+    if not isinstance(data, dict) or not isinstance(data.get("GOOGLE_MAPS_API_KEY", ""), str):
+        raise ValueError("GOOGLE_MAPS_API_KEY trong config.local.json phải là chuỗi")
+    return data.get("GOOGLE_MAPS_API_KEY", "").strip()
 
 # Serial cấu hình MPU và GPS
 SERIAL_PORT = "COM43"   # hoặc /dev/ttyACM0 nếu ESP32-C3 hiển thị vậy
@@ -45,7 +64,7 @@ DETECTION_CONFIDENCE_THRESHOLD = 0.30
 DETECTION_IOU_THRESHOLD = 0.45
 
 # Google Maps
-GOOGLE_MAPS_API_KEY = os.environ.get("GOOGLE_MAPS_API_KEY", "")
+GOOGLE_MAPS_API_KEY = _load_google_maps_api_key()
 
 # Timeout Serial
 SERIAL_TIMEOUT_SEC = 1
