@@ -26,7 +26,10 @@ def main():
     arm_control.init_servos()
     mdns = MdnsAdvertiser(FLASK_PORT)
     try:
-        mdns.start()
+        try:
+            mdns.start()
+        except Exception as exc:
+            print(f"[SERVICE] mDNS unavailable, continuing without control.local: {exc}")
         serve(
             app,
             host=FLASK_HOST,
@@ -45,7 +48,10 @@ def main():
         control_link.stop()
         Read_lidar.stop_lidar()
         arm_control.cleanup()
-        mdns.stop()
+        try:
+            mdns.stop()
+        except Exception as exc:
+            print(f"[SERVICE] mDNS cleanup error: {exc}")
 
 
 if __name__ == "__main__":

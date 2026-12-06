@@ -87,33 +87,48 @@ runtime_settings = {
     "DETECTION_IOU_THRESHOLD": config.DETECTION_IOU_THRESHOLD,
 }
 settings_lock = threading.Lock()
+SETTINGS_FILE = "settings.json"
 
 # Load settings từ file JSON nếu tồn tại
 def load_settings_from_json():
-    """Load settings từ settings.json"""
-    global runtime_settings
+    """Load settings từ settings.json; file không hợp lệ bị bỏ qua toàn bộ."""
     try:
-        if os.path.exists("settings.json"):
-            with open("settings.json", "r", encoding="utf-8") as f:
+        if os.path.exists(SETTINGS_FILE):
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
-                with settings_lock:
-                    runtime_settings.update(loaded)
-                print(f"[Settings] Loaded from settings.json: {runtime_settings}")
+            if not isinstance(loaded, dict):
+                raise ValueError("settings.json phải là một object JSON")
+            with settings_lock:
+                merged = dict(runtime_settings)
+            merged.update({k: v for k, v in loaded.items() if k in merged})
+            values = parse_config_values(merged)
+            with settings_lock:
+                runtime_settings.update(values)
+            print(f"[Settings] Loaded from {SETTINGS_FILE}: {values}")
         else:
             print("[Settings] No settings.json found, using config.py defaults")
     except Exception as e:
-        print(f"[Settings] Error loading settings.json: {e}")
+        print(f"[Settings] Invalid {SETTINGS_FILE}, using defaults: {e}")
 
 def save_settings_to_json():
-    """Lưu settings vào settings.json"""
+    """Lưu settings vào settings.json (ghi atomic để mất điện không làm hỏng file)"""
+    temp_path = SETTINGS_FILE + ".tmp"
     try:
         with settings_lock:
-            with open("settings.json", "w", encoding="utf-8") as f:
-                json.dump(runtime_settings, f, indent=4)
-        print(f"[Settings] Saved to settings.json: {runtime_settings}")
+            snapshot = dict(runtime_settings)
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, indent=4)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, SETTINGS_FILE)
+        print(f"[Settings] Saved to {SETTINGS_FILE}: {snapshot}")
         return True
     except Exception as e:
-        print(f"[Settings] Error saving settings.json: {e}")
+        print(f"[Settings] Error saving {SETTINGS_FILE}: {e}")
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
         return False
 
 def get_setting(key):
@@ -144,18 +159,19 @@ def parse_boolean(value, default=False):
 
 def parse_config_values(data):
     """Parse and validate values received from the protected config page."""
+    # Khoá bị thiếu giữ nguyên giá trị hiện tại thay vì quay về mặc định.
     values = {
-        "GPS_IMU_PORT": str(data.get("GPS_IMU_PORT", config.SERIAL_PORT)).strip(),
-        "CONTROL_PORT": str(data.get("CONTROL_PORT", config.SERIAL_PORT_CONTROL)).strip(),
-        "LIDAR_PORT": str(data.get("LIDAR_PORT", config.LIDAR_PORT)).strip(),
-        "TIME_PER_METER_SEC": float(data.get("TIME_PER_METER_SEC", 1.0)),
-        "DEFAULT_LATITUDE": float(data.get("DEFAULT_LATITUDE", config.DEFAULT_LATITUDE)),
-        "DEFAULT_LONGITUDE": float(data.get("DEFAULT_LONGITUDE", config.DEFAULT_LONGITUDE)),
-        "LIDAR_MAX_POINTS": int(data.get("LIDAR_MAX_POINTS", 1500)),
-        "LIDAR_DOT_LIFETIME": float(data.get("LIDAR_DOT_LIFETIME", 1.0)),
-        "LIDAR_OBSTACLE_DISTANCE": int(data.get("LIDAR_OBSTACLE_DISTANCE", 400)),
-        "LIDAR_DETECTION_ANGLE_MIN": int(data.get("LIDAR_DETECTION_ANGLE_MIN", -20)),
-        "LIDAR_DETECTION_ANGLE_MAX": int(data.get("LIDAR_DETECTION_ANGLE_MAX", 20)),
+        "GPS_IMU_PORT": str(data.get("GPS_IMU_PORT", get_setting("GPS_IMU_PORT"))).strip(),
+        "CONTROL_PORT": str(data.get("CONTROL_PORT", get_setting("CONTROL_PORT"))).strip(),
+        "LIDAR_PORT": str(data.get("LIDAR_PORT", get_setting("LIDAR_PORT"))).strip(),
+        "TIME_PER_METER_SEC": float(data.get("TIME_PER_METER_SEC", get_setting("TIME_PER_METER_SEC"))),
+        "DEFAULT_LATITUDE": float(data.get("DEFAULT_LATITUDE", get_setting("DEFAULT_LATITUDE"))),
+        "DEFAULT_LONGITUDE": float(data.get("DEFAULT_LONGITUDE", get_setting("DEFAULT_LONGITUDE"))),
+        "LIDAR_MAX_POINTS": int(data.get("LIDAR_MAX_POINTS", get_setting("LIDAR_MAX_POINTS"))),
+        "LIDAR_DOT_LIFETIME": float(data.get("LIDAR_DOT_LIFETIME", get_setting("LIDAR_DOT_LIFETIME"))),
+        "LIDAR_OBSTACLE_DISTANCE": int(data.get("LIDAR_OBSTACLE_DISTANCE", get_setting("LIDAR_OBSTACLE_DISTANCE"))),
+        "LIDAR_DETECTION_ANGLE_MIN": int(data.get("LIDAR_DETECTION_ANGLE_MIN", get_setting("LIDAR_DETECTION_ANGLE_MIN"))),
+        "LIDAR_DETECTION_ANGLE_MAX": int(data.get("LIDAR_DETECTION_ANGLE_MAX", get_setting("LIDAR_DETECTION_ANGLE_MAX"))),
         "IMAGE_2D_ENABLED": parse_boolean(
             data.get("IMAGE_2D_ENABLED"),
             default=bool(get_setting("IMAGE_2D_ENABLED")),
@@ -176,6 +192,17 @@ def parse_config_values(data):
         raise ValueError("Vĩ độ mặc định phải nằm trong khoảng -90 đến 90")
     if not -180.0 <= values["DEFAULT_LONGITUDE"] <= 180.0:
         raise ValueError("Kinh độ mặc định phải nằm trong khoảng -180 đến 180")
+    if not 1 <= values["LIDAR_OBSTACLE_DISTANCE"] <= 12000:
+        raise ValueError("Khoảng cách vật cản phải nằm trong khoảng 1 đến 12000 mm")
+    if not 1 <= values["LIDAR_MAX_POINTS"] <= 20000:
+        raise ValueError("Số điểm LIDAR tối đa phải nằm trong khoảng 1 đến 20000")
+    dot_lifetime = values["LIDAR_DOT_LIFETIME"]
+    if not math.isfinite(dot_lifetime) or not 0 < dot_lifetime <= 60:
+        raise ValueError("Thời gian sống của điểm LIDAR phải lớn hơn 0 và không quá 60 giây")
+    angle_min = values["LIDAR_DETECTION_ANGLE_MIN"]
+    angle_max = values["LIDAR_DETECTION_ANGLE_MAX"]
+    if not -360 <= angle_min < angle_max <= 360:
+        raise ValueError("Góc phát hiện phải thoả -360 ≤ góc nhỏ < góc lớn ≤ 360")
     confidence = values["DETECTION_CONFIDENCE_THRESHOLD"]
     iou = values["DETECTION_IOU_THRESHOLD"]
     if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
@@ -197,6 +224,8 @@ def parse_config_values(data):
 def apply_config_values(values):
     with settings_lock:
         runtime_settings.update(values)
+    Read_lidar.lidar_data.configure(
+        get_setting("LIDAR_MAX_POINTS"), get_setting("LIDAR_DOT_LIFETIME"))
     detect_stream.set_detection_thresholds(
         values.get(
             "DETECTION_CONFIDENCE_THRESHOLD",
@@ -224,6 +253,8 @@ def config_login_required(view):
 
 # Load settings khi khởi động
 load_settings_from_json()
+Read_lidar.lidar_data.configure(
+    get_setting("LIDAR_MAX_POINTS"), get_setting("LIDAR_DOT_LIFETIME"))
 detect_stream.set_detection_thresholds(
     get_setting("DETECTION_CONFIDENCE_THRESHOLD"),
     get_setting("DETECTION_IOU_THRESHOLD"),
@@ -305,13 +336,10 @@ def lidar_monitor_thread(shared_data):
 
             if lidar_valid:
                 for point in points:
-                    angle = point["angle"] % 360.0
+                    angle = point["angle"]
                     distance = point["distance"]
 
-                    if angle_min < 0 <= angle_max:
-                        is_in_zone = angle <= angle_max or angle >= 360 + angle_min
-                    else:
-                        is_in_zone = angle_min <= angle <= angle_max
+                    is_in_zone = Read_lidar.in_detection_zone(angle, angle_min, angle_max)
 
                     if is_in_zone:
                         min_distance = min(min_distance, distance)
@@ -562,7 +590,8 @@ def start_route():
     if lidar_status["detected"]:
         return Response("Đang có vật cản phía trước", status=409, mimetype="text/plain")
 
-    if not shared_data.try_begin_route(len(dis_list)):
+    route_epoch = shared_data.begin_route(len(dis_list))
+    if route_epoch is None:
         return Response("Một hành trình AUTO đang chạy", status=409, mimetype="text/plain")
 
     print(f"[START ROUTE] dis={dis_list}")
@@ -572,7 +601,10 @@ def start_route():
         threading.Thread(
             target=execute_route_commands,
             args=(shared_data, dis_list, dir_list, dir_value_list, True),
-            kwargs={"time_per_meter_sec": float(get_setting("TIME_PER_METER_SEC"))},
+            kwargs={
+                "time_per_meter_sec": float(get_setting("TIME_PER_METER_SEC")),
+                "route_epoch": route_epoch,
+            },
             daemon=True,
             name="auto-route",
         ).start()
@@ -769,6 +801,17 @@ def get_lidar_obstacle_status():
     status = shared_data.get_lidar_obstacle()
     return jsonify(status)
 
+
+@app.route("/getLidarZone")
+def get_lidar_zone():
+    """Vùng phát hiện vật cản cho trang LIDAR (không cần đăng nhập)."""
+    return jsonify({
+        "obstacle_distance": get_setting("LIDAR_OBSTACLE_DISTANCE"),
+        "angle_min": get_setting("LIDAR_DETECTION_ANGLE_MIN"),
+        "angle_max": get_setting("LIDAR_DETECTION_ANGLE_MAX"),
+        "dot_lifetime": get_setting("LIDAR_DOT_LIFETIME"),
+    })
+
 @app.route("/getConfig")
 @config_login_required
 def get_config():
@@ -926,15 +969,11 @@ def save_config_permanent():
 @app.route("/resetConfig", methods=["POST"])
 @config_login_required
 def reset_config():
-    """Reset về cấu hình mặc định từ config.py"""
+    """Reset về giá trị mặc định từ config.py; giữ nguyên các cổng serial đang dùng"""
     try:
         print("[Settings] 🔄 Resetting to default values from config.py")
         
-        # Load lại giá trị mặc định từ config.py
         default_settings = {
-            "GPS_IMU_PORT": config.SERIAL_PORT,
-            "CONTROL_PORT": config.SERIAL_PORT_CONTROL,
-            "LIDAR_PORT": config.LIDAR_PORT,
             "TIME_PER_METER_SEC": config.TIME_PER_METER_SEC,
             "DEFAULT_LATITUDE": config.DEFAULT_LATITUDE,
             "DEFAULT_LONGITUDE": config.DEFAULT_LONGITUDE,
@@ -948,14 +987,15 @@ def reset_config():
             "DETECTION_IOU_THRESHOLD": config.DETECTION_IOU_THRESHOLD,
         }
         
-        # Cập nhật runtime_settings
-        apply_config_values(default_settings)
+        # Kiểm tra rồi mới áp dụng; cổng hiện tại được giữ nguyên
+        values = parse_config_values(default_settings)
+        apply_config_values(values)
         
-        # Lưu vào settings.json
-        save_settings_to_json()
+        if not save_settings_to_json():
+            return jsonify({"success": False, "message": "Đã reset trong bộ nhớ nhưng lỗi khi ghi file settings.json"})
         
         print("[Settings] ✅ Reset to default values successfully")
-        return jsonify({"success": True, "message": "Đã reset về cấu hình mặc định từ config.py"})
+        return jsonify({"success": True, "message": "Đã reset về cấu hình mặc định từ config.py (giữ nguyên cổng serial)"})
     
     except Exception as e:
         print(f"[Settings] ❌ Error resetting: {e}")
@@ -972,7 +1012,10 @@ if __name__ == "__main__":
 
     mdns = MdnsAdvertiser(FLASK_PORT)
     try:
-        mdns.start()
+        try:
+            mdns.start()
+        except Exception as exc:
+            print(f"[mDNS] Unavailable, continuing without control.local: {exc}")
         app.run(host=FLASK_HOST, port=FLASK_PORT, debug=False)
     finally:
         try:

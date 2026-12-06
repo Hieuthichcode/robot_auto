@@ -289,14 +289,23 @@
         };
 
         // Load config từ server
+        function inDetectionZone(angle, angleMin, angleMax) {
+            if (angleMax - angleMin >= 360) return true;
+            const a = ((angle % 360) + 360) % 360;
+            const start = ((angleMin % 360) + 360) % 360;
+            const end = ((angleMax % 360) + 360) % 360;
+            return start <= end ? (a >= start && a <= end) : (a >= start || a <= end);
+        }
+
+        // Load config từ server
         function loadLidarConfig() {
-            fetch('/getConfig')
+            fetch('/getLidarZone')
                 .then(response => response.json())
                 .then(config => {
-                    lidarConfig.obstacleDistance = config.LIDAR_OBSTACLE_DISTANCE || 400;
-                    lidarConfig.angleMin = config.LIDAR_DETECTION_ANGLE_MIN || -20;
-                    lidarConfig.angleMax = config.LIDAR_DETECTION_ANGLE_MAX || 20;
-                    lidarConfig.dotLifetime = config.LIDAR_DOT_LIFETIME || 1.0;
+                    lidarConfig.obstacleDistance = config.obstacle_distance ?? lidarConfig.obstacleDistance;
+                    lidarConfig.angleMin = config.angle_min ?? lidarConfig.angleMin;
+                    lidarConfig.angleMax = config.angle_max ?? lidarConfig.angleMax;
+                    lidarConfig.dotLifetime = config.dot_lifetime ?? lidarConfig.dotLifetime;
                     console.log(`[LIDAR Config] Loaded: Distance=${lidarConfig.obstacleDistance}mm, Angle=[${lidarConfig.angleMin}° to ${lidarConfig.angleMax}°]`);
                 })
                 .catch(error => {
@@ -379,24 +388,8 @@
                 const distance = point.distance;
                 const age = point.age || 0;
                 
-                // Kiểm tra nếu góc trong khoảng được cấu hình (vùng phát hiện)
-                // Xử lý cả góc âm và dương, ví dụ -20° đến 20°
-                let isInDetectionZone = false;
-                
-                if (ANGLE_MIN < 0 && ANGLE_MAX > 0) {
-                    // Trường hợp góc qua 0° (ví dụ: -20° đến 20°)
-                    // Chấp nhận góc trong khoảng [-20, 20] hoặc [340, 360] và [0, 20]
-                    if ((angle >= ANGLE_MIN && angle <= ANGLE_MAX) ||
-                        (angle >= (360 + ANGLE_MIN) && angle <= 360) ||
-                        (angle >= 0 && angle <= ANGLE_MAX)) {
-                        isInDetectionZone = true;
-                    }
-                } else {
-                    // Trường hợp bình thường (ví dụ: 30° đến 60°)
-                    if (angle >= ANGLE_MIN && angle <= ANGLE_MAX) {
-                        isInDetectionZone = true;
-                    }
-                }
+                // Khớp logic server (Read_lidar.in_detection_zone)
+                const isInDetectionZone = inDetectionZone(angle, ANGLE_MIN, ANGLE_MAX);
                 
                 // Tính tọa độ trên canvas (góc 0° = phía Bắc)
                 const angleRad = (angle - 90) * Math.PI / 180;
@@ -487,22 +480,7 @@
                             const angle = point.angle;
                             const distance = point.distance;
                             
-                            // Kiểm tra góc trong vùng phát hiện (xử lý cả góc âm)
-                            let isInZone = false;
-                            
-                            if (angleMin < 0 && angleMax > 0) {
-                                // Trường hợp góc qua 0° (ví dụ: -20° đến 20°)
-                                if ((angle >= angleMin && angle <= angleMax) ||
-                                    (angle >= (360 + angleMin) && angle <= 360) ||
-                                    (angle >= 0 && angle <= angleMax)) {
-                                    isInZone = true;
-                                }
-                            } else {
-                                // Trường hợp bình thường
-                                if (angle >= angleMin && angle <= angleMax) {
-                                    isInZone = true;
-                                }
-                            }
+                            const isInZone = inDetectionZone(angle, angleMin, angleMax);
                             
                             // Chỉ xét các điểm trong vùng được cấu hình
                             if (isInZone) {

@@ -115,7 +115,9 @@ class SerialData:
             "gps_age_ms": -1,
             "source_ms": 0,
         }
-        self.lock = threading.Lock()
+        # Reentrant so _RouteSession can check the epoch and mutate atomically.
+        self.lock = threading.RLock()
+        self.route_epoch = 0
         self.gps_imu_connected = False
         self.last_imu_rx_monotonic = 0.0
         # Thêm biến điều khiển route
@@ -188,9 +190,14 @@ class SerialData:
 
     def try_begin_route(self, total_steps):
         """Atomically reserve route execution so two workers cannot overlap."""
+        return self.begin_route(total_steps) is not None
+
+    def begin_route(self, total_steps):
+        """Reserve the route and return its epoch, or None if one is running."""
         with self.lock:
             if self.route_running:
-                return False
+                return None
+            self.route_epoch += 1
             self.route_running = True
             self.route_paused = False
             self.route_stopped = False
@@ -199,7 +206,7 @@ class SerialData:
             self.current_action = "Bắt đầu hành trình..."
             self.distance_remaining = 0.0
             self.move_cmd = AUTO_MOVE_STOP
-            return True
+            return self.route_epoch
     
     def get_route_state(self):
         with self.lock:
@@ -296,6 +303,59 @@ def start_serial_thread(shared_data: SerialData, port=SERIAL_PORT):
             shared_data.mark_gps_imu_disconnected()
             print(f"[GPS/IMU] Error: {e}. Reconnecting in 2s...")
             sleep(2)
+class _RouteSession:
+    """SerialData view bound to one route; a superseded worker is read-only and sees 'stopped'."""
+
+    def __init__(self, data, epoch):
+        self._data = data
+        self._epoch = epoch
+
+    def _current(self):
+        return self._data.route_epoch == self._epoch
+
+    def set_move_cmd(self, cmd):
+        with self._data.lock:
+            if self._current():
+                self._data.set_move_cmd(cmd)
+
+    def update_route_progress(self, *args, **kwargs):
+        with self._data.lock:
+            if self._current():
+                self._data.update_route_progress(*args, **kwargs)
+
+    def set_route_state(self, **kwargs):
+        with self._data.lock:
+            if self._current():
+                self._data.set_route_state(**kwargs)
+
+    def get_route_state(self):
+        with self._data.lock:
+            state = self._data.get_route_state()
+            if not self._current():
+                state.update(running=False, paused=False, stopped=True)
+            return state
+
+    def imu_is_fresh(self):
+        return self._data.imu_is_fresh()
+
+    def snapshot(self):
+        return self._data.snapshot()
+
+    def get_lidar_obstacle(self):
+        return self._data.get_lidar_obstacle()
+
+    def finish(self, total_steps):
+        """Report completion only if this route is current and was not stopped."""
+        with self._data.lock:
+            if not self._current() or self._data.route_stopped:
+                return False
+            self._data.set_move_cmd(AUTO_MOVE_STOP)
+            self._data.set_route_state(running=False, paused=False, stopped=False)
+            self._data.update_route_progress(
+                total_steps, total_steps, "Hoàn thành hành trình!")
+            return True
+
+
 def _lidar_blocks_motion(status):
     return not status.get("valid", False) or bool(status.get("detected"))
 
@@ -325,13 +385,18 @@ def _stop_for_transition(shared_data):
 
 def execute_route_commands(
         shared_data: SerialData, dis_list, dir_list, dir_value_list,
-        route_prepared=False, time_per_meter_sec=TIME_PER_METER_SEC):
+        route_prepared=False, time_per_meter_sec=TIME_PER_METER_SEC,
+        route_epoch=None):
     """
     Thực thi tuần tự các lệnh điều khiển xe.
     Thay vì ghi serial trực tiếp, cập nhật shared_data.move_cmd.
     Luồng gửi duy nhất sẽ đọc trạng thái này và phát packet AUTO định kỳ.
     """
+    route = None
     try:
+        if route_prepared:
+            epoch = shared_data.route_epoch if route_epoch is None else route_epoch
+            route = _RouteSession(shared_data, epoch)
         time_per_meter_sec = float(time_per_meter_sec)
         if not math.isfinite(time_per_meter_sec) or time_per_meter_sec <= 0:
             raise ValueError("Thời gian đi một mét phải là số hữu hạn lớn hơn 0")
@@ -340,9 +405,14 @@ def execute_route_commands(
             dir_list,
             dir_value_list,
         )
-        if not route_prepared and not shared_data.try_begin_route(len(dis_list)):
-            print("[Serial] Route already running; duplicate worker ignored")
-            return
+        if not route_prepared:
+            epoch = shared_data.begin_route(len(dis_list))
+            if epoch is None:
+                print("[Serial] Route already running; duplicate worker ignored")
+                return
+            route = _RouteSession(shared_data, epoch)
+        # From here every state access goes through the epoch-guarded view.
+        shared_data = route
 
         print("[Serial] === Route execution started ===")
         shared_data.update_route_progress(0, len(dis_list), "Bắt đầu hành trình...")
@@ -353,7 +423,8 @@ def execute_route_commands(
             if shared_data.get_route_state()["stopped"]:
                 print("[Serial] Route stopped by user")
                 shared_data.set_move_cmd(AUTO_MOVE_STOP)
-                break
+                shared_data.update_route_progress(i, len(dis_list), "Đã dừng")
+                return
 
             distance = float(dis_list[i])
             direction = int(dir_list[i])
@@ -536,13 +607,14 @@ def execute_route_commands(
                 print("[Serial] No turn needed")
 
         # Kết thúc hành trình
-        shared_data.set_move_cmd(AUTO_MOVE_STOP)
-        shared_data.set_route_state(running=False, paused=False, stopped=False)
-        shared_data.update_route_progress(len(dis_list), len(dis_list), "Hoàn thành hành trình!")
-        print("[Serial] === Route execution finished ===")
+        if shared_data.finish(len(dis_list)):
+            print("[Serial] === Route execution finished ===")
+        else:
+            print("[Serial] Route ended by stop; completion not reported")
 
     except Exception as e:
         print(f"[Serial] Route execution error: {e}")
-        shared_data.set_move_cmd(AUTO_MOVE_STOP)
-        shared_data.set_route_state(running=False, stopped=True)
-        shared_data.update_route_progress(0, 0, f"Lỗi: {str(e)}")
+        if route is not None:
+            route.set_move_cmd(AUTO_MOVE_STOP)
+            route.set_route_state(running=False, stopped=True)
+            route.update_route_progress(0, 0, f"Lỗi: {str(e)}")

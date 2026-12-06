@@ -34,11 +34,23 @@ class LidarData:
             self.qualities.append(quality)
             self.timestamps.append(time.monotonic())
 
-            if len(self.angles) > self.max_points:
+            while len(self.angles) > self.max_points:
                 self.angles.pop(0)
                 self.distances.pop(0)
                 self.qualities.pop(0)
                 self.timestamps.pop(0)
+
+    def configure(self, max_points, dot_lifetime):
+        """Apply runtime limits; the buffer is trimmed immediately if it shrank."""
+        with self.lock:
+            self.max_points = int(max_points)
+            self.dot_lifetime = float(dot_lifetime)
+            excess = len(self.angles) - self.max_points
+            if excess > 0:
+                del self.angles[:excess]
+                del self.distances[:excess]
+                del self.qualities[:excess]
+                del self.timestamps[:excess]
 
     def get_current_points(self):
         with self.lock:
@@ -61,6 +73,18 @@ class LidarData:
             self.distances.clear()
             self.qualities.clear()
             self.timestamps.clear()
+
+
+def in_detection_zone(angle, angle_min, angle_max):
+    """True if angle (deg) lies in [angle_min, angle_max]; negative/wrapping ranges allowed."""
+    if angle_max - angle_min >= 360:
+        return True
+    angle = angle % 360.0
+    start = angle_min % 360.0
+    end = angle_max % 360.0
+    if start <= end:
+        return start <= angle <= end
+    return angle >= start or angle <= end
 
 
 def parse_lidar_line(line):
