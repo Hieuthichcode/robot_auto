@@ -285,6 +285,18 @@
 
         <div id="statusMessage" class="status-message"></div>
 
+        <section class="config-section" aria-labelledby="networkHeading">
+            <h2 id="networkHeading">🌐 IP của Pi / Kết nối SSH</h2>
+            <p>Hostname: <strong id="networkHostname">—</strong></p>
+            <p id="networkStatus" role="status" aria-live="polite" style="margin: 12px 0;">Đang đọc địa chỉ IP...</p>
+            <div id="networkAddresses"></div>
+            <button id="refreshNetwork" class="btn-test" type="button" onclick="loadNetworkInfo()">Làm mới IP</button>
+            <p class="description" style="margin-top: 12px; line-height: 1.5;">
+                Dùng lệnh SSH bên dưới trên laptop cùng mạng với Pi. IP được cập nhật mỗi 15 giây khi mở trang này;
+                đây là địa chỉ của máy chạy ứng dụng, không phải IP điện thoại/laptop truy cập.
+            </p>
+        </section>
+
         <!-- Serial ports -->
         <div class="config-section">
             <h2>🔌 Cổng COM thiết bị</h2>
@@ -475,6 +487,75 @@
     <script>
         // Load current config and available serial ports when page loads
         window.addEventListener('DOMContentLoaded', loadConfig);
+        window.addEventListener('DOMContentLoaded', loadNetworkInfo);
+        setInterval(() => { if (!document.hidden) loadNetworkInfo(); }, 15000);
+        let networkInfoLoading = false;
+
+        async function loadNetworkInfo() {
+            if (networkInfoLoading) return;
+            networkInfoLoading = true;
+            const refresh = document.getElementById('refreshNetwork');
+            const status = document.getElementById('networkStatus');
+            const addresses = document.getElementById('networkAddresses');
+            refresh.disabled = true;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 5000);
+            try {
+                const response = await fetch('/networkInfo', {cache: 'no-store', signal: controller.signal});
+                if (!response.ok) throw new Error(response.status === 401
+                    ? 'Vui lòng đăng nhập lại để xem IP.' : 'Không đọc được thông tin mạng.');
+                const data = await response.json();
+                document.getElementById('networkHostname').textContent = data.hostname;
+                addresses.replaceChildren();
+                data.addresses.forEach((ip, index) => {
+                    const group = document.createElement('div');
+                    group.className = 'form-group';
+                    const label = document.createElement('label');
+                    label.htmlFor = 'sshCommand' + index;
+                    label.textContent = 'IP: ' + ip;
+                    const row = document.createElement('div');
+                    row.className = 'serial-row';
+                    const command = document.createElement('input');
+                    command.type = 'text';
+                    command.id = label.htmlFor;
+                    command.readOnly = true;
+                    command.value = 'ssh ' + data.ssh_user + '@' + ip;
+                    const copy = document.createElement('button');
+                    copy.type = 'button';
+                    copy.className = 'btn-test';
+                    copy.textContent = 'Sao chép lệnh SSH';
+                    copy.addEventListener('click', async () => {
+                        let copied = false;
+                        if (navigator.clipboard && window.isSecureContext) {
+                            try { await navigator.clipboard.writeText(command.value); copied = true; } catch (_) {}
+                        }
+                        if (!copied) {
+                            command.focus();
+                            command.select();
+                            command.setSelectionRange(0, command.value.length);
+                            try { copied = document.execCommand('copy'); } catch (_) {}
+                        }
+                        status.textContent = copied ? 'Đã sao chép lệnh SSH.'
+                            : 'Đã chọn lệnh. Nhấn giữ để sao chép hoặc dùng Ctrl+C.';
+                    });
+                    row.append(command, copy);
+                    group.append(label, row);
+                    addresses.append(group);
+                });
+                status.textContent = data.addresses.length
+                    ? 'IP hiện tại — cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN')
+                    : 'Chưa tìm thấy địa chỉ IPv4 trong mạng LAN.';
+            } catch (error) {
+                addresses.replaceChildren();
+                document.getElementById('networkHostname').textContent = '—';
+                status.textContent = error.name === 'AbortError'
+                    ? 'Pi chưa phản hồi. Kiểm tra kết nối rồi nhấn Làm mới IP.' : error.message;
+            } finally {
+                clearTimeout(timeout);
+                networkInfoLoading = false;
+                refresh.disabled = false;
+            }
+        }
 
         function loadConfig() {
             console.log('🔄 Loading config from server...');

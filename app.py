@@ -39,6 +39,7 @@ import detect_stream
 import Read_lidar
 import config
 import arm_control
+from network_info import get_network_info
 from stepper_control import PigpioStepper, StepperController
 from stepper_routes import create_stepper_blueprint
 from hold_output import HoldOutputController, NanoHoldOutput
@@ -406,6 +407,14 @@ def config_login():
 def config_page():
     # Trang cấu hình
     return render_template_string(config_html_template)
+
+
+@app.route("/networkInfo")
+@config_login_required
+def network_info():
+    response = jsonify(get_network_info(request.remote_addr))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/config/logout", methods=["POST"])
