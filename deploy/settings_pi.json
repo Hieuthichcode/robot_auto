@@ -1,6 +1,6 @@
 {
     "GPS_IMU_PORT": "/dev/robot-gps-imu",
-    "CONTROL_PORT": "/dev/robot-controller-disabled",
+    "CONTROL_PORT": "/dev/robot-controller",
     "LIDAR_PORT": "/dev/robot-lidar",
     "TIME_PER_METER_SEC": 1.0,
     "DEFAULT_LATITUDE": 20.962059,

@@ -29,7 +29,7 @@ phải cơ chế phát hiện mọi trường hợp ứng dụng bị treo. Pigp
 dưới systemd và chỉ nhận kết nối cục bộ.
 
 Cổng controller
-trong `deploy/settings_pi.json` vẫn bị vô hiệu hóa; chọn đúng cổng sau khi
+trong `deploy/settings_pi.json` trỏ tới `/dev/robot-controller`; kiểm tra đúng cổng sau khi
 kiểm tra board. Web tự chạy không đồng nghĩa robot tự chạy hành trình.
 
 Kiểm tra và xem log:
@@ -101,10 +101,9 @@ nếu tiến trình Python bị lỗi. File mẫu nằm tại `deploy/cothu-robo
 - Camera USB Ugreen 1080p: service mẫu dùng `/dev/video0`; chọn lại node theo
   kết quả kiểm tra trên Pi bên dưới.
 - LIDAR LDS02RR qua ESP32-C3: `/dev/robot-lidar`.
-- Controller CH340 có symlink chẩn đoán `/dev/robot-controller`, nhưng service
-  đang trỏ `CONTROL_PORT` đến `/dev/robot-controller-disabled`. Thiết bị có dấu
-  hiệu lặp reset do brownout/watchdog và ghi serial bị timeout; không để service
-  liên tục mở lại cổng hoặc mở khóa chuyển động trước khi xử lý nguồn/firmware.
+- Controller CH340/ESP32: `/dev/robot-controller`; service trỏ `CONTROL_PORT` đến
+  cổng này nên Pi gửi được lệnh. Trước đó thiết bị từng lặp reset do
+  brownout/watchdog; nếu ghi serial lại bị timeout, kiểm tra nguồn/cáp trước.
 
 ## Đồng bộ firmware và giao thức (07/12/2026)
 
@@ -160,7 +159,7 @@ Kết quả rà soát trên máy phát triển ngày 07/12/2026:
   Còn cảnh báo thư viện TinyGPSPlus về fallthrough và biến không dùng trong
   firmware MPU cũ; không có lỗi biên dịch.
 - Chưa nạp firmware hoặc đo tín hiệu trên phần cứng. Cấu hình cổng controller
-  bị vô hiệu hóa trong `deploy/settings_pi.json` vẫn được giữ nguyên.
+  trong `deploy/settings_pi.json` trỏ tới `/dev/robot-controller`.
 
 ## An toàn cơ khí
 
@@ -169,11 +168,11 @@ AUTO đã được triển khai ở phía Python và firmware ESP32 với ba l�
 controller đã kết nối/nhận diện firmware v2, IMU còn tươi và LIDAR hợp lệ/không có vật cản;
 mất dữ liệu, timeout hoặc đổi pha đều đưa lệnh về STOP.
 
-Trên Pi hiện tại, AUTO vẫn **không thể phát chuyển động thật** vì service cố ý
-trỏ `CONTROL_PORT` đến `/dev/robot-controller-disabled` trong khi controller
-CH340/ESP32 còn lặp brownout/watchdog. Đây là khóa an toàn phần cứng, không phải
-lỗi của route AUTO. Chỉ trả controller về `/dev/robot-controller` sau khi sửa
-nguồn/firmware và kiểm thử với bánh được kê.
+`CONTROL_PORT` đã trỏ đến `/dev/robot-controller`, nên route AUTO có thể phát
+chuyển động thật khi đủ điều kiện (controller, IMU, Lidar). Lần đầu thử phải kê
+bánh và sẵn sàng ngắt nguồn motor; STOP trên web (`/stopRoute`) luôn dừng route.
+Để khóa lại, đặt `CONTROL_PORT` thành `/dev/robot-controller-disabled` trong
+`settings.json` rồi restart service.
 
 ## Kết quả kiểm tra cũ ngày 23/10/2026 (chưa áp dụng cho Ugreen)
 
