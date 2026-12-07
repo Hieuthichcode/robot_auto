@@ -252,9 +252,13 @@
         <span class="stat-value" id="statusText">Đang chờ...</span>
       </div>
       <div class="stat-item">
-        <span class="stat-label">FPS:</span>
+        <span class="stat-label">FPS video:</span>
         <span class="stat-value" id="fpsText">0</span>
       </div>
+      <div class="stat-item"><span class="stat-label">FPS camera / AI:</span>
+        <span class="stat-value"><span id="captureFps">0</span> / <span id="inferFps">0</span></span></div>
+      <div class="stat-item"><span class="stat-label" title="Tính từ lúc đọc xong ảnh camera; chưa gồm thời gian truyền mạng">Độ trễ ảnh tại máy chủ:</span>
+        <span class="stat-value" id="frameAge">-</span></div>
       <div class="stat-item">
         <span class="stat-label">Số cây phát hiện:</span>
         <span class="stat-value" id="objectCount">0</span>
@@ -360,193 +364,7 @@
     }
 
     // Quay lại trang chủ
-    function goBack() {
-      // Dừng camera trước khi quay lại
-      if (cameraActive) {
-        fetch("/camera_stop", { method: "POST" })
-          .then(() => {
-            window.location.href = "/";
-          });
-      } else {
-        window.location.href = "/";
-      }
-    }
-
-    // Bật/tắt camera
-    function toggleCamera() {
-      const videoFeed = document.getElementById("videoFeed");
-      const statusText = document.getElementById("statusText");
-      const btnCamera = document.getElementById("btnCamera");
-      const placeholder = document.getElementById("cameraPlaceholder");
-      
-      if (!cameraActive) {
-        // Bật camera
-        btnCamera.disabled = true;
-        btnCamera.textContent = "⏳ Đang khởi động...";
-        
-        fetch("/camera_start", { method: "POST" })
-          .then(r => {
-            if (r.ok) {
-              cameraActive = true;
-              videoFeed.style.display = "block";
-              placeholder.style.display = "none";  // Ẩn placeholder
-              videoFeed.src = "/video_feed?t=" + new Date().getTime();
-              statusText.textContent = "Camera đang hoạt động";
-              btnCamera.textContent = "⏹️ Tắt camera";
-              btnCamera.classList.add("active");
-              btnCamera.disabled = false;
-              
-              // Bắt đầu cập nhật stats
-              startStatsUpdate();
-            } else {
-              statusText.textContent = "Lỗi khởi động camera!";
-              btnCamera.textContent = "📹 Xem camera";
-              btnCamera.disabled = false;
-            }
-          })
-          .catch(err => {
-            console.error("Error starting camera:", err);
-            statusText.textContent = "Lỗi kết nối camera!";
-            btnCamera.textContent = "📹 Xem camera";
-            btnCamera.disabled = false;
-          });
-      } else {
-        // Tắt camera
-        fetch("/camera_stop", { method: "POST" })
-          .then(() => {
-            cameraActive = false;
-            detectionActive = false;
-            videoFeed.style.display = "none";
-            placeholder.style.display = "block";  // Hiện lại placeholder
-            videoFeed.src = "";
-            statusText.textContent = "Camera đã tắt";
-            btnCamera.textContent = "📹 Xem camera";
-            btnCamera.classList.remove("active");
-            
-            document.getElementById("btnDetect").classList.remove("active");
-            document.getElementById("btnDetect").textContent = "🎯 Detect";
-            
-            // Dừng cập nhật stats
-            stopStatsUpdate();
-            resetStats();
-          })
-          .catch(err => console.error("Error stopping camera:", err));
-      }
-    }
-
-    // Bật/tắt detection
-    function toggleDetection() {
-      if (!cameraActive) {
-        alert("⚠️ Vui lòng bật camera trước!");
-        return;
-      }
-
-      const btnDetect = document.getElementById("btnDetect");
-      const statusText = document.getElementById("statusText");
-      
-      if (!detectionActive) {
-        // Bật detection
-        btnDetect.disabled = true;
-        fetch("/start_detection", { method: "POST" })
-          .then(r => r.text())
-          .then(msg => {
-            detectionActive = true;
-            btnDetect.classList.add("active");
-            btnDetect.textContent = "⏹️ Dừng Detect";
-            statusText.textContent = "Đang phát hiện vật thể...";
-            btnDetect.disabled = false;
-            console.log("Detection started:", msg);
-          })
-          .catch(err => {
-            console.error("Error starting detection:", err);
-            statusText.textContent = "Lỗi khởi động detection!";
-            btnDetect.disabled = false;
-          });
-      } else {
-        // Tắt detection
-        btnDetect.disabled = true;
-        fetch("/stop_detection", { method: "POST" })
-          .then(r => r.text())
-          .then(msg => {
-            detectionActive = false;
-            btnDetect.classList.remove("active");
-            btnDetect.textContent = "🎯 Detect";
-            statusText.textContent = "Camera đang hoạt động (No detection)";
-            btnDetect.disabled = false;
-            console.log("Detection stopped:", msg);
-            
-            // Reset stats khi dừng detection
-            document.getElementById("objectCount").textContent = "0";
-            document.getElementById("inferenceTime").textContent = "0 ms";
-          })
-          .catch(err => {
-            console.error("Error stopping detection:", err);
-            btnDetect.disabled = false;
-          });
-      }
-    }
-
-    // Cập nhật thống kê từ server
-    function updateStats() {
-      if (cameraActive) {
-        fetch("/detection_stats")
-          .then(r => r.json())
-          .then(data => {
-            document.getElementById("fpsText").textContent = data.fps;
-            if (detectionActive) {
-              const plantCount = data.plants_detected || data.objects || 0;
-              document.getElementById("objectCount").textContent = plantCount;
-              document.getElementById("inferenceTime").textContent = data.inference_time + " ms";
-              
-              // Hiển thị panel phân loại nếu có detection
-              if (plantCount > 0) {
-                document.getElementById("classificationPanel").style.display = "block";
-                // Cập nhật số lượng bệnh/bình thường nếu server gửi
-                document.getElementById("diseaseCount").textContent = data.disease_count || 0;
-                document.getElementById("healthyCount").textContent = data.healthy_count || 0;
-                document.getElementById("totalCount").textContent = plantCount;
-              }
-            }
-          })
-          .catch(err => console.error("Error fetching stats:", err));
-      }
-    }
-
-    // Bắt đầu cập nhật stats
-    function startStatsUpdate() {
-      if (statsInterval === null) {
-        statsInterval = setInterval(updateStats, 500);  // Cập nhật mỗi 0.5s
-      }
-    }
-
-    // Dừng cập nhật stats
-    function stopStatsUpdate() {
-      if (statsInterval !== null) {
-        clearInterval(statsInterval);
-        statsInterval = null;
-      }
-    }
-
-    // Reset stats display
-    function resetStats() {
-      document.getElementById("fpsText").textContent = "0";
-      document.getElementById("objectCount").textContent = "0";
-      document.getElementById("inferenceTime").textContent = "0 ms";
-      document.getElementById("classificationPanel").style.display = "none";
-      document.getElementById("diseaseCount").textContent = "0";
-      document.getElementById("healthyCount").textContent = "0";
-      document.getElementById("totalCount").textContent = "0";
-    }
-
-    // Cleanup khi thoát trang
-    window.addEventListener('beforeunload', function() {
-      if (imageOptionInterval !== null) {
-        clearInterval(imageOptionInterval);
-      }
-      if (cameraActive) {
-        fetch("/camera_stop", { method: "POST", keepalive: true });
-      }
-    });
   </script>
+  <script src="/static/camera_preview.js"></script>
 </body>
 </html>

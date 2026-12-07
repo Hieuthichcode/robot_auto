@@ -302,7 +302,8 @@
             <h2>🔌 Cổng COM thiết bị</h2>
             <div class="description" style="margin-bottom: 20px;">
                 Khi chọn cổng, hệ thống sẽ tự kiểm tra định dạng dữ liệu để tránh gán nhầm thiết bị.
-                Thay đổi cổng chỉ có hiệu lực sau khi lưu vĩnh viễn và khởi động lại ứng dụng.
+                Khi bấm Lưu vĩnh viễn, ứng dụng tự chuyển sang cổng đã chọn, không cần reboot Pi hay khởi động lại ứng dụng.
+                Nếu vừa rút/cắm USB và thứ tự cổng bị đổi, bấm “Chọn lại cổng USB” để dừng kết nối cũ trước khi chọn.
             </div>
 
             <div class="form-group">
@@ -333,6 +334,8 @@
             </div>
 
             <button class="btn-test" type="button" onclick="loadConfig()">Làm mới danh sách cổng</button>
+            <button class="btn-test" type="button" onclick="releaseSerialPorts(this)">Chọn lại cổng USB</button>
+            <p id="serialReconfigureStatus" role="status" aria-live="polite" class="description"></p>
         </div>
 
         <!-- 2D image processing -->
@@ -568,6 +571,12 @@
                     populatePortSelect('gpsImuPort', serialData.ports, config.GPS_IMU_PORT);
                     populatePortSelect('controlPort', serialData.ports, config.CONTROL_PORT);
                     populatePortSelect('lidarPort', serialData.ports, config.LIDAR_PORT);
+                    document.getElementById('serialReconfigureStatus').textContent = serialData.reconfiguring
+                        ? 'Kết nối thiết bị đang dừng để chọn lại cổng. Kiểm tra cả 3 thiết bị rồi bấm Lưu vĩnh viễn để kết nối lại ngay.'
+                        : '';
+                    for (const id of ['gpsImuPortStatus', 'controlPortStatus', 'lidarPortStatus']) {
+                        document.getElementById(id).textContent = '';
+                    }
                     document.getElementById('timePerMeter').value = config.TIME_PER_METER_SEC;
                     document.getElementById('defaultLatitude').value = config.DEFAULT_LATITUDE;
                     document.getElementById('defaultLongitude').value = config.DEFAULT_LONGITUDE;
@@ -606,6 +615,26 @@
             select.value = selectedPort;
         }
 
+        async function releaseSerialPorts(button) {
+            button.disabled = true;
+            const status = document.getElementById('serialReconfigureStatus');
+            status.textContent = 'Đang dừng điều khiển và giải phóng các cổng USB...';
+            try {
+                const response = await fetch('/releaseSerialPorts', {
+                    method: 'POST',
+                    headers: {'X-CSRF-Token': {{ session.get('admin_csrf', '') | tojson }}}
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Không thể giải phóng cổng');
+                status.textContent = result.message;
+                loadConfig();
+            } catch (error) {
+                status.textContent = '❌ ' + error.message;
+            } finally {
+                button.disabled = false;
+            }
+        }
+
         async function testSerialPort(deviceType, selectId, statusId, button) {
             const port = document.getElementById(selectId).value;
             const status = document.getElementById(statusId);
@@ -625,6 +654,7 @@
                     body: JSON.stringify({device_type: deviceType, port})
                 });
                 const result = await response.json();
+                if (document.getElementById(selectId).value !== port) return;
                 status.textContent = result.success
                     ? `✅ ${result.message}`
                     : `❌ ${result.message}`;
@@ -652,10 +682,8 @@
             .then(result => {
                 console.log('📥 Server response:', result);
                 if (result.success) {
-                    const suffix = result.restart_required
-                        ? ' Cổng COM mới cần lưu vĩnh viễn và khởi động lại ứng dụng.'
-                        : '';
-                    showMessage('✅ Đã lưu vào bộ nhớ (tạm thời, mất khi restart server).' + suffix, 'success');
+                    showMessage('✅ ' + result.message + ' (mất khi khởi động lại ứng dụng).', 'success');
+                    if (result.serial_reconnected) loadConfig();
                 } else {
                     showMessage('❌ Lỗi: ' + result.message, 'error');
                 }
@@ -681,10 +709,8 @@
             .then(result => {
                 console.log('📥 Server response:', result);
                 if (result.success) {
-                    const suffix = result.restart_required
-                        ? ' Hãy khởi động lại ứng dụng để dùng cổng COM mới.'
-                        : '';
-                    showMessage('✅ Đã lưu vĩnh viễn vào settings.json!' + suffix, 'success');
+                    showMessage('✅ ' + result.message + '. Không cần khởi động lại.', 'success');
+                    if (result.serial_reconnected) loadConfig();
                 } else {
                     showMessage('❌ Lỗi: ' + result.message, 'error');
                 }

@@ -97,3 +97,19 @@ def test_yolov8_detection_uses_class_confidence_without_objectness():
         "healthy_count": 1,
     }
     assert annotated[100, 100].tolist() == [0, 255, 0]
+
+
+def test_live_detection_returns_normalized_boxes_without_drawing_on_source():
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    detections = []
+    _, counts = detect_stream.postprocess_and_draw_result(
+        np.array([[200, 280, 200, 200, .1, .9]], dtype=np.float32),
+        1, (0, 80), frame, input_shape=(640, 640),
+        output_has_objectness=False, detections=detections, draw=False,
+    )
+    assert counts['plants_detected'] == 1
+    assert not frame.any()
+    assert detections[0]['box'] == pytest.approx([100/640, 100/480, 300/640, 300/480])
+    preview = np.zeros((240, 320, 3), dtype=np.uint8)
+    detect_stream._draw_camera_detections(preview, {'detections': detections})
+    assert preview[50, 50].tolist() == [0, 255, 0]

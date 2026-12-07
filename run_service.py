@@ -1,6 +1,7 @@
 """Production entry point for the Raspberry Pi systemd service."""
 
 from waitress import serve
+import detect_stream
 
 from app import (
     ACTIVE_SERIAL_PORTS,
@@ -35,9 +36,11 @@ def main():
             threads=6,
             channel_timeout=30,
             cleanup_interval=10,
+            outbuf_high_watermark=256 * 1024,
         )
     finally:
         print("[SERVICE] Stopping Raspberry Pi robot services")
+        detect_stream.release_camera()
         for controller in (trigger_controller, stepper_controller):
             try:
                 controller.close()

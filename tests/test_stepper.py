@@ -370,3 +370,59 @@ def test_nano_reconnect_requires_release_and_new_press():
     assert control.status()["active"]
     assert not control.status()["confirmed"]
     assert link.requests[-1] is True
+
+
+def test_speed_persists_and_rebuilds_wave_only_on_next_press(tmp_path, monkeypatch):
+    pi = FakePi()
+    monkeypatch.setitem(sys.modules, "pigpio", SimpleNamespace(
+        pi=lambda: pi, OUTPUT=1, pulse=lambda on, off, delay: (on, off, delay)))
+    path = tmp_path / 'stepper_settings.json'
+    controller = StepperController(PigpioStepper(), settings_path=path)
+    controller.register('page')
+    controller.command('page', 0, 'forward')
+    controller.command('page', 1, 'stop')
+    controller.set_speed('page', 2, 800)
+    assert controller.status()['pulse_hz'] == 800
+    assert controller.status()['ready'] is False
+    assert pi.sent == []  # Saving never moves the motor.
+    controller.command('page', 3, 'reverse')
+    assert sum(bool(on & (1 << 24)) for on, _, _ in pi.waves[-1]) == 80
+    controller.close()
+    restored = StepperController(PigpioStepper(), settings_path=path)
+    assert restored.status()['pulse_hz'] == 800
+    assert restored.status()['ready'] is False
+
+
+@pytest.mark.parametrize('speed', [True, 49, 2001, 400.5, '400', None])
+def test_invalid_speed_never_changes_hardware(rig, speed):
+    control, backend, _ = rig
+    with pytest.raises(ValueError):
+        control.set_speed('one', 0, speed)
+    assert backend.initialized == 0
+    assert control.status()['pulse_hz'] == 400
+
+
+def test_speed_change_rejected_while_moving_and_for_stale_commands(rig):
+    control, backend, _ = rig
+    control.command('one', 0, 'forward')
+    with pytest.raises(ValueError, match='dừng'):
+        control.set_speed('two', 1, 800)
+    assert control.status()['pulse_hz'] == 400
+    control.command('one', 2, 'stop')
+    with pytest.raises(ValueError, match='cũ'):
+        control.set_speed('one', 1, 800)
+    control.set_speed('one', 3, 800)
+    control.command('one', 2, 'forward')
+    assert control.status()['direction'] == 'stop'
+
+
+def test_speed_route_requires_admin_csrf_and_registered_page(web):
+    client, control, backend, _ = web
+    assert client.post('/stepper/speed', json={}).status_code == 401
+    client_id, csrf = login(client)
+    data = {'client_id':client_id, 'sequence':0, 'pulse_hz':600}
+    assert client.post('/stepper/speed', json=data).status_code == 403
+    response = client.post('/stepper/speed', json=data, headers={'X-CSRF-Token':csrf})
+    assert response.status_code == 200
+    assert response.json['pulse_hz'] == 600
+    assert backend.initialized == 0

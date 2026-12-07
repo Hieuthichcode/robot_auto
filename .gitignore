@@ -8,6 +8,7 @@ __pycache__/
 venv/
 .env
 config.local.json
+stepper_settings.json
 
 # Runtime logs and operating-system metadata
 *.log

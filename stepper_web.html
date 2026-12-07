@@ -17,22 +17,37 @@
     #stop { width:100%; background:#b92333; color:white; } #trigger { width:100%; margin-top:16px; }
     #status { min-height:50px; padding:14px; background:#f1f5fa; border-radius:8px; }
     .note { font-size:14px; color:#536578; } form { margin-top:24px; }
+    #triggerLatch { width:100%; margin-top:12px; background:#e4f2ee; color:#075441; }
+    #triggerLatch.held { background:#045443; color:white; }
+    .speed-settings { margin-top:28px; padding:18px; background:#f1f5fa; border-radius:10px; }
+    .speed-settings input { width:100%; padding:12px; margin:10px 0; font:inherit; }
+    #saveSpeed { width:100%; background:#1769c2; color:white; }
   </style>
   <link rel="stylesheet" href="{{ url_for('static', filename='responsive.css') }}?v=1">
 </head>
 <body class="page-stepper"><main>
   <a id="back" href="/">← Trang chính</a>
   <h1>Điều khiển động cơ step</h1>
-  <p>TMC2208 · Chia bước 1/8<br>Nhấn giữ Tiến hoặc Lùi để chạy. Nhả nút để dừng.</p>
+  <p>TMC2208 · Chia bước 1/8<br>Nhấn giữ Trái hoặc Phải để chạy. Nhả nút để dừng.</p>
   <div id="status" role="status" aria-live="polite">Sẵn sàng nhận lệnh</div>
   <div class="controls">
-    <button type="button" class="jog" data-direction="forward">▲ Tiến</button>
-    <button type="button" class="jog" data-direction="reverse">▼ Lùi</button>
+    <button type="button" class="jog" data-direction="forward">◀ Trái</button>
+    <button type="button" class="jog" data-direction="reverse">Phải ▶</button>
   </div>
   <button type="button" id="stop">Dừng động cơ</button>
   <button type="button" id="trigger">Nhấn giữ để kích tín hiệu 5V</button>
+  <button type="button" id="triggerLatch" aria-pressed="false">Bật giữ tín hiệu 5V</button>
   <p class="note" id="triggerNote">Nhấn để bật, thả để tắt. Tín hiệu xuất ở Nano A2 qua ESP32. Trạng thái hiển thị là lệnh gửi, chưa có phản hồi xác nhận từ Nano.</p>
   <div id="triggerStatus" role="status" aria-live="polite">Lệnh kích đang tắt</div>
+  <p class="note">Nút bật giữ: bấm một lần để bật, bấm lại để tắt. Mất kết nối, chuyển khỏi trang hoặc nhấn Dừng sẽ tắt tín hiệu; không tự bật lại.</p>
+  <section class="speed-settings" aria-labelledby="speedHeading">
+    <h2 id="speedHeading">Tốc độ động cơ step</h2>
+    <label for="stepSpeed">Tần số STEP (50–2000 xung/giây)</label>
+    <input id="stepSpeed" type="number" min="50" max="2000" step="1" inputmode="numeric" value="400">
+    <button type="button" id="saveSpeed">Lưu tốc độ</button>
+    <p class="note">Nhả nút Trái/Phải trước khi lưu. Tốc độ được lưu trên Pi và giữ sau khi khởi động lại. Bộ chia vẫn là 1/8.</p>
+    <div id="speedStatus" role="status" aria-live="polite">Đang tải tốc độ…</div>
+  </section>
   <form method="post" action="/stepper/logout">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit">Đăng xuất quản trị</button>
@@ -42,8 +57,9 @@
   const clientId = {{ client_id | tojson }};
   const csrf = {{ csrf_token | tojson }};
 
-  function holdControl(endpoint, buttons, statusBox, isTrigger = false) {
+  function holdControl(endpoint, buttons, statusBox, isTrigger = false, latchButton = null) {
     let sequence = 0, generation = 0, held = null, timer = null;
+    let latched = false, speedSaving = false;
     const off = isTrigger ? false : 'stop';
     const idleText = isTrigger ? 'Lệnh kích đang tắt' : 'Đã dừng động cơ';
     function payload(value, renew = false) {
@@ -68,6 +84,12 @@
       generation++;
       clearTimeout(timer);
       held = null;
+      latched = false;
+      if (latchButton) {
+        latchButton.classList.remove('held');
+        latchButton.setAttribute('aria-pressed', 'false');
+        latchButton.textContent = 'Bật giữ tín hiệu 5V';
+      }
       buttons.forEach(button => button.classList.remove('held'));
       statusBox.textContent = reason || 'Đang tắt…';
       if (beacon) {
@@ -89,15 +111,15 @@
       try {
         const state = await send(isTrigger ? true : button.dataset.direction, renew);
         if (held !== button || generation !== activeGeneration) return;
-        statusBox.textContent = isTrigger ? 'Đang gửi lệnh kích Nano A2 — thả nút để tắt'
-          : (button.dataset.direction === 'forward' ? 'Đang tiến' : 'Đang lùi') + ` · ${state.pulse_hz} xung/giây trong burst`;
+        statusBox.textContent = isTrigger ? (latched ? 'Đang giữ lệnh kích Nano A2 — bấm lại để tắt' : 'Đang gửi lệnh kích Nano A2 — thả nút để tắt')
+          : (button.dataset.direction === 'forward' ? 'Đang chạy trái' : 'Đang chạy phải') + ` · ${state.pulse_hz} xung/giây trong burst`;
         timer = setTimeout(() => keepRunning(button, activeGeneration, true), 150);
       } catch (error) {
         if (generation === activeGeneration) stop(false, error.message);
       }
     }
     function begin(button) {
-      if (held || document.hidden) return;
+      if (held || document.hidden || speedSaving) return;
       held = button;
       button.classList.add('held');
       keepRunning(button, ++generation);
@@ -121,11 +143,39 @@
       button.addEventListener('blur', () => { if (held === button) stop(); });
       button.addEventListener('contextmenu', event => event.preventDefault());
     });
-    return {stop, isHeld: () => held !== null};
+    if (latchButton) latchButton.addEventListener('click', () => {
+      if (latched) { stop(); return; }
+      if (held || document.hidden) return;
+      latched = true;
+      latchButton.setAttribute('aria-pressed', 'true');
+      latchButton.textContent = 'Tắt giữ tín hiệu 5V';
+      begin(latchButton);
+    });
+    async function saveSpeed(speed) {
+      if (held || speedSaving) throw new Error('Hãy nhả nút và dừng động cơ trước khi đổi tốc độ');
+      speedSaving = true;
+      buttons.forEach(button => button.disabled = true);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      try {
+        const response = await fetch('/stepper/speed', {
+          method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+          body:JSON.stringify({...payload(off), pulse_hz:speed}), signal:controller.signal
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || 'Không lưu được tốc độ');
+        return result;
+      } finally {
+        clearTimeout(timeout);
+        speedSaving = false;
+        buttons.forEach(button => button.disabled = false);
+      }
+    }
+    return {stop, saveSpeed, isHeld: () => held !== null};
   }
 
   const motor = holdControl('/stepper/command', [...document.querySelectorAll('.jog')], document.getElementById('status'));
-  const trigger = holdControl('/stepper/trigger', [document.getElementById('trigger')], document.getElementById('triggerStatus'), true);
+  const trigger = holdControl('/stepper/trigger', [document.getElementById('trigger')], document.getElementById('triggerStatus'), true, document.getElementById('triggerLatch'));
   const stopAll = (beacon = false) => { motor.stop(beacon); trigger.stop(beacon); };
   document.getElementById('stop').addEventListener('click', () => stopAll());
   document.getElementById('back').addEventListener('click', () => stopAll(true));
@@ -133,6 +183,31 @@
   window.addEventListener('blur', () => { if (motor.isHeld() || trigger.isHeld()) stopAll(); });
   window.addEventListener('pagehide', () => stopAll(true));
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(true); });
+  document.getElementById('saveSpeed').addEventListener('click', async () => {
+    const input = document.getElementById('stepSpeed');
+    const message = document.getElementById('speedStatus');
+    const speed = Number(input.value);
+    if (!input.value.trim() || !Number.isInteger(speed) || speed < 50 || speed > 2000) {
+      message.textContent = 'Nhập số nguyên từ 50 đến 2000 xung/giây'; return;
+    }
+    const button = document.getElementById('saveSpeed');
+    button.disabled = true;
+    try {
+      const state = await motor.saveSpeed(speed);
+      input.value = state.pulse_hz;
+      message.textContent = `Đã lưu ${state.pulse_hz} xung/giây`;
+    } catch (error) { message.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+  window.addEventListener('DOMContentLoaded', async () => {
+    try {
+      const response = await fetch('/stepper/status', {cache:'no-store'});
+      const state = await response.json();
+      if (!response.ok || !state.success) throw new Error('Không tải được tốc độ');
+      document.getElementById('stepSpeed').value = state.pulse_hz;
+      document.getElementById('speedStatus').textContent = `Hiện tại: ${state.pulse_hz} xung/giây`;
+    } catch (error) { document.getElementById('speedStatus').textContent = error.message; }
+  });
 </script>
 </body>
 </html>

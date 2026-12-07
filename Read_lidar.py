@@ -206,7 +206,7 @@ def start_lidar_thread(port="COM3", baudrate=115200):
     return True
 
 
-def stop_lidar():
+def stop_lidar(wait=False):
     _stop_event.set()
     with _state_lock:
         serial_port = ser
@@ -216,6 +216,10 @@ def stop_lidar():
         except Exception:
             pass
     print("[LIDAR] Stop requested")
+    if wait and _reader_thread is not None:
+        _reader_thread.join(timeout=3)
+        return not _reader_thread.is_alive()
+    return True
 
 
 def is_data_fresh(max_age_sec=LIDAR_DATA_TIMEOUT_SEC):

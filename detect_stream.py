@@ -1,11 +1,11 @@
 import cv2
 import numpy as np
 import time
-from concurrent.futures import ThreadPoolExecutor
 import os
 import threading
 
 from usb_camera import open_camera
+from camera_pipeline import CameraPipeline
 
 # Try import TFLite runtime, fallback to TensorFlow if not available
 try:
@@ -27,16 +27,18 @@ MODEL_DIR = os.path.join(APP_DIR, "model")
 MODEL_NAME = "new_float32.tflite"
 MODEL_PATH = os.path.join(MODEL_DIR, MODEL_NAME)
 INPUT_SIZE = 640
-NUM_THREADS = 4
+# Leave CPU capacity for capture/JPEG and robot I/O (Pi 4: two inference threads).
+NUM_THREADS = max(1, int(os.environ.get(
+    "ROBOT_DETECTION_THREADS", str(min(4, max(1, (os.cpu_count() or 4) - 2)))
+)))
 CONF_THRESH = 0.3
 NMS_THRESH = 0.4
 CLASS_FILE = os.path.join(APP_DIR, "classes.txt")
-SKIP_FRAMES = 2
 
 # ===================== ENV TWEAKS =====================
-os.environ["OMP_NUM_THREADS"] = str(NUM_THREADS)
-os.environ["OPENBLAS_NUM_THREADS"] = str(NUM_THREADS)
-os.environ["NUMEXPR_NUM_THREADS"] = str(NUM_THREADS)
+os.environ.setdefault("OMP_NUM_THREADS", str(NUM_THREADS))
+os.environ.setdefault("OPENBLAS_NUM_THREADS", str(NUM_THREADS))
+os.environ.setdefault("NUMEXPR_NUM_THREADS", str(NUM_THREADS))
 
 # ===================== LOAD CLASSES =====================
 if os.path.exists(CLASS_FILE):
@@ -108,19 +110,6 @@ else:
     print(f"[WARNING] Model file not found: {MODEL_PATH}")
 
 # ===================== GLOBAL VARIABLES =====================
-cap = None
-camera_lock = threading.Lock()
-detection_enabled = False
-latest_frame = None
-frame_lock = threading.Lock()
-executor = ThreadPoolExecutor(max_workers=2)
-future = None
-latest_display = None
-fps_display = 0.0
-avg_inf_time = 0.0
-object_count = 0
-disease_count = 0  # Số cây bị bệnh
-healthy_count = 0  # Số cây bình thường
 interpreter_lock = threading.Lock()
 threshold_lock = threading.Lock()
 
@@ -283,6 +272,8 @@ def postprocess_and_draw_result(
     frame,
     input_shape=None,
     output_has_objectness=None,
+    detections=None,
+    draw=True,
 ):
     """Decode output and return the annotated frame plus independent counts.
 
@@ -313,6 +304,16 @@ def postprocess_and_draw_result(
     boxes = []
     scores = []
     class_ids = []
+
+    # Reject low-confidence rows in NumPy before the Python loop (YOLO has
+    # thousands of candidates). This leaves CPU time for capture/JPEG threads.
+    output = np.asarray(output)
+    class_start = 5 if output_has_objectness else 4
+    if output.ndim == 2 and output.shape[1] > class_start:
+        confidence = output[:, class_start:].max(axis=1)
+        if output_has_objectness:
+            confidence = confidence * output[:, 4]
+        output = output[confidence >= confidence_threshold]
 
     for det in output:
         if len(det) < 5:
@@ -381,6 +382,14 @@ def postprocess_and_draw_result(
             result_healthy_count += 1
         
         # Màu sắc: Đỏ nếu bệnh (class 0), Xanh lá nếu bình thường (class 1)
+        if detections is not None:
+            detections.append({
+                "box": [x1 / w0, y1 / h0, x2 / w0, y2 / h0],
+                "class_id": cls, "confidence": conf,
+            })
+        if not draw:
+            continue
+
         if cls == 0:
             color = (0, 0, 255)  # Đỏ - Bệnh
             display_label = f"BENH {conf:.2f}"
@@ -399,16 +408,6 @@ def postprocess_and_draw_result(
         "disease_count": result_disease_count,
         "healthy_count": result_healthy_count,
     }
-
-
-def postprocess_and_draw(output, r, pad, frame):
-    """Decode camera output, draw boxes and update realtime counters."""
-    global object_count, disease_count, healthy_count
-    annotated, counts = postprocess_and_draw_result(output, r, pad, frame)
-    object_count = counts["plants_detected"]
-    disease_count = counts["disease_count"]
-    healthy_count = counts["healthy_count"]
-    return annotated
 
 
 def process_still_image(img_bgr):
@@ -447,154 +446,71 @@ def process_still_image(img_bgr):
     return annotated, counts
 
 # ===================== CAMERA FUNCTIONS =====================
-def init_camera():
-    """Open the USB webcam once for both preview and detection."""
-    global cap
-    with camera_lock:
-        if cap is not None and cap.isOpened():
-            return True
-        if cap is not None:
-            cap.release()
-            cap = None
-        try:
-            cap = open_camera()
-            return True
-        except Exception as exc:
-            print(f"[Camera] Failed to start USB camera: {exc}")
-            return False
-
-
-def release_camera():
-    """Serialize camera shutdown with capture reads."""
-    global cap
-    with camera_lock:
-        if cap is not None:
-            cap.release()
-            cap = None
-            print("[Camera] USB camera released")
-
-
-def _read_rgb_frame():
-    """Return a BGR frame from the USB camera, or None when unavailable."""
-    with camera_lock:
-        if cap is None or not cap.isOpened():
-            return None
-        try:
-            ok, frame = cap.read()
-            return frame if ok else None
-        except cv2.error as exc:
-            print(f"[Camera] USB read error: {exc}")
-            return None
-
-
 def _infer_camera_frame(source_frame):
-    """Keep inference output paired with the exact frame it belongs to."""
+    """Keep inference output paired with the exact source used for coordinates."""
     output, r, pad, inference_time = infer_on_image(source_frame)
     return source_frame, output, r, pad, inference_time
 
-def get_frame():
-    """Get current frame with or without detection"""
-    global latest_frame, latest_display, future, fps_display, avg_inf_time
-    global frame_lock, detection_enabled
 
-    frame = _read_rgb_frame()
-    if frame is None:
-        return None
-    
-    with frame_lock:
-        latest_frame = frame.copy()
-    
-    if detection_enabled and interpreter is not None:
-        # Detection mode - run inference
-        if future is not None and future.done():
-            try:
-                source_frame, output, r, pad, inf_time = future.result()
-                latest_display = postprocess_and_draw(
-                    output, r, pad, source_frame.copy()
-                )
-                avg_inf_time = inf_time
-            except Exception as e:
-                print("Error processing detection:", e)
-                latest_display = frame.copy()
-        
-        if future is None or future.done():
-            future = executor.submit(_infer_camera_frame, frame.copy())
-        
-        display = latest_display.copy() if latest_display is not None else frame.copy()
-        
-        # Draw stats on frame
-        cv2.putText(display, f"FPS: {fps_display:.1f}", (10, 30), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,0), 2)
-        cv2.putText(display, f"Inference: {avg_inf_time*1000:.0f}ms", (10, 60), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
-        cv2.putText(display, f"Cay phat hien: {object_count}", (10, 90), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,100,255), 2)
-        
-        return display
-    elif detection_enabled and interpreter is None:
-        # Detection requested but model not available
-        cv2.putText(frame, "Detection unavailable - Model not loaded", (10, 30), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,0,255), 2)
-        return frame
-    else:
-        # Camera only mode - no detection
-        cv2.putText(frame, "Camera Mode - No Detection", (10, 30), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,255), 2)
-        return frame
+def _analyze_camera_frame(frame):
+    output, r, pad, inference_time = infer_on_image(frame)
+    detections = []
+    _, counts = postprocess_and_draw_result(
+        output, r, pad, frame, detections=detections, draw=False,
+    )
+    counts["detections"] = detections
+    return counts
 
-def generate_frames():
-    """Generator for video streaming"""
-    frame_count = 0
-    fps_start_time = time.time()
-    global fps_display
-    
-    while True:
-        frame = get_frame()
-        if frame is None:
-            time.sleep(0.1)
-            continue
-        
-        # Update FPS
-        frame_count += 1
-        current_time = time.time()
-        elapsed = current_time - fps_start_time
-        if elapsed >= 1.0:
-            fps_display = frame_count / elapsed
-            frame_count = 0
-            fps_start_time = current_time
-        
-        # Encode frame to JPEG
-        ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if not ret:
-            continue
-        
-        frame_bytes = buffer.tobytes()
-        yield (b'--frame\r\n'
-               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-        
-        time.sleep(0.01)  # Small delay to prevent CPU overload
+
+def _draw_camera_detections(frame, result):
+    """Draw recent normalized boxes on live video; never replay an old image."""
+    height, width = frame.shape[:2]
+    for detection in result["detections"]:
+        x1, y1, x2, y2 = [round(value * scale) for value, scale in
+                          zip(detection["box"], (width, height, width, height))]
+        diseased = detection["class_id"] == 0
+        color = (0, 0, 255) if diseased else (0, 255, 0)
+        label = ("BENH" if diseased else "BINH THUONG") + f" {detection['confidence']:.2f}"
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+        cv2.putText(frame, label, (x1, max(20, y1 - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX, .6, color, 2, cv2.LINE_AA)
+
+
+pipeline = CameraPipeline(lambda: open_camera(), _analyze_camera_frame, _draw_camera_detections)
+
+
+def init_camera():
+    return pipeline.start()
+
+
+def release_camera():
+    return pipeline.stop()
+
 
 def set_detection_enabled(enabled):
-    """Enable or disable detection"""
-    global detection_enabled, latest_display, future, object_count, disease_count, healthy_count
-    detection_enabled = enabled
-    if not enabled:
-        latest_display = None
-        future = None
-        object_count = 0
-        disease_count = 0
-        healthy_count = 0
-    print(f"Detection {'enabled' if enabled else 'disabled'}")
+    if enabled and interpreter is None:
+        raise RuntimeError("Detection model is not loaded")
+    if enabled and pipeline.stop_event.is_set():
+        raise RuntimeError("Start the camera first")
+    pipeline.set_detection(enabled)
+
+
+def get_jpeg(after=0, timeout=1):
+    return pipeline.get_jpeg(after, timeout)
+
+
+def generate_frames():
+    """Legacy MJPEG clients share the encoder; the web UI uses bounded pulls."""
+    sequence = 0
+    while not pipeline.stop_event.is_set():
+        packet = get_jpeg(sequence)
+        if packet is None:
+            continue
+        sequence, captured, payload = packet
+        yield (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ' +
+               str(len(payload)).encode() + b'\r\n\r\n' + payload + b'\r\n')
+
 
 def get_stats():
-    """Get current detection statistics"""
-    confidence_threshold, iou_threshold = get_detection_thresholds()
-    return {
-        "fps": round(fps_display, 1),
-        "plants_detected": object_count,  # Số cây phát hiện
-        "disease_count": disease_count,    # Số cây bị bệnh
-        "healthy_count": healthy_count,    # Số cây bình thường
-        "inference_time": round(avg_inf_time * 1000, 0),
-        "confidence_threshold": confidence_threshold,
-        "iou_threshold": iou_threshold,
-    }
+    confidence, iou = get_detection_thresholds()
+    return dict(pipeline.stats(), confidence_threshold=confidence, iou_threshold=iou)

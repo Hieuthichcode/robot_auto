@@ -59,7 +59,7 @@ if len(set(_gpio_outputs)) != len(_gpio_outputs):
 stepper_controller = StepperController(PigpioStepper(
     config.STEPPER_EN_PIN, config.STEPPER_STEP_PIN,
     config.STEPPER_DIR_PIN, config.STEPPER_PULSE_HZ,
-))
+), settings_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "stepper_settings.json"))
 
 CONFIG_PASSWORD = "0123"
 MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -107,12 +107,12 @@ def load_settings_from_json():
     except Exception as e:
         print(f"[Settings] Invalid {SETTINGS_FILE}, using defaults: {e}")
 
-def save_settings_to_json():
+def save_settings_to_json(values=None):
     """Lưu settings vào settings.json (ghi atomic để mất điện không làm hỏng file)"""
     temp_path = SETTINGS_FILE + ".tmp"
     try:
         with settings_lock:
-            snapshot = dict(runtime_settings)
+            snapshot = dict(runtime_settings if values is None else values)
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(snapshot, f, indent=4)
             f.flush()
@@ -269,19 +269,89 @@ SERIAL_SETTING_KEYS = {
     "lidar": "LIDAR_PORT",
 }
 
+serial_config_lock = threading.RLock()
+serial_reconfiguration = {"released": False, "ready": False, "generation": ""}
 
-def serial_ports_restart_required(values):
-    return any(
+
+def serial_config_locked(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        with serial_config_lock:
+            return view(*args, **kwargs)
+    return wrapped
+
+
+def serial_ports_need_reconnect(values):
+    return serial_reconfiguration["released"] or any(
         values[setting_key].upper() != ACTIVE_SERIAL_PORTS[device_type].upper()
         for device_type, setting_key in SERIAL_SETTING_KEYS.items()
     )
 
 
+def stop_serial_connections():
+    """Release every serial owner; callers hold serial_config_lock."""
+    if not serial_reconfiguration["released"]:
+        serial_reconfiguration.update(released=True, generation=secrets.token_hex(16))
+    serial_reconfiguration["ready"] = False
+    shared_data.invalidate_motion_for_link_loss()
+    shared_data.set_lidar_obstacle(True, 9999, valid=False)
+    trigger_controller.stop()
+    stepper_controller.stop()
+    gps_stop_event.set()
+    control_stopped = control_link.stop(wait=True)
+    lidar_stopped = Read_lidar.stop_lidar(wait=True)
+    t.join(timeout=3)
+    ready = control_stopped and lidar_stopped and not t.is_alive()
+    serial_reconfiguration["ready"] = ready
+    if ready:
+        Read_lidar.lidar_data.clear_all()
+    return ready
+
+
+def apply_live_config(values):
+    """Replace serial workers in-process, keeping the Nano backend's sender object."""
+    global gps_stop_event, t
+    reconnect = serial_ports_need_reconnect(values)
+    if reconnect and not stop_serial_connections():
+        raise RuntimeError("Cổng cũ chưa đóng xong; bấm Chọn lại cổng USB rồi kiểm tra và lưu lại")
+    apply_config_values(values)
+    if not reconnect:
+        return False
+    new_ports = {role: values[key] for role, key in SERIAL_SETTING_KEYS.items()}
+    try:
+        control_link.set_port(new_ports["controller"])
+        gps_stop_event = threading.Event()
+        new_gps_thread = threading.Thread(
+            target=start_serial_thread,
+            args=(shared_data, new_ports["gps_imu"]),
+            kwargs={"stop_event": gps_stop_event}, daemon=True,
+            name="gps-imu-reader",
+        )
+        new_gps_thread.start()
+        t = new_gps_thread
+        if not Read_lidar.start_lidar_thread(new_ports["lidar"], LIDAR_BAUDRATE):
+            raise RuntimeError("Luồng LIDAR cũ chưa dừng")
+        control_link.start()
+    except Exception:
+        # Do not leave a partly applied configuration sending commands.
+        stop_serial_connections()
+        raise
+    ACTIVE_SERIAL_PORTS.update(new_ports)
+    serial_reconfiguration.update(released=False, ready=False, generation=secrets.token_hex(16))
+    session["verified_serial_ports"] = {}
+    session["serial_verification_generation"] = serial_reconfiguration["generation"]
+    return True
+
+
 def require_verified_serial_changes(values):
     verified_ports = session.get("verified_serial_ports", {})
+    if serial_reconfiguration["released"]:
+        if session.get("serial_verification_generation") != serial_reconfiguration["generation"]:
+            verified_ports = {}
     for device_type, setting_key in SERIAL_SETTING_KEYS.items():
         selected_port = values[setting_key]
-        if selected_port.upper() == ACTIVE_SERIAL_PORTS[device_type].upper():
+        if (not serial_reconfiguration["released"]
+                and selected_port.upper() == ACTIVE_SERIAL_PORTS[device_type].upper()):
             continue
         verified_port = verified_ports.get(device_type, "")
         if verified_port.upper() != selected_port.upper():
@@ -300,9 +370,11 @@ trigger_controller = HoldOutputController(NanoHoldOutput(control_link))
 app.register_blueprint(create_stepper_blueprint(stepper_controller, trigger_controller))
 
 # Bắt đầu luồng đọc Serial nền
+gps_stop_event = threading.Event()
 t = threading.Thread(
     target=start_serial_thread,
     args=(shared_data, ACTIVE_SERIAL_PORTS["gps_imu"]),
+    kwargs={"stop_event": gps_stop_event},
     daemon=True,
 )
 t.start()
@@ -456,10 +528,11 @@ def detection_page():
     return render_template_string(detect_html_template)
 
 @app.route("/lidar")
+@serial_config_locked
 def lidar_page():
     # Trang LIDAR - Tự động bắt đầu LIDAR
     # Nếu chưa chạy thì khởi động
-    if not Read_lidar.get_status()["connected"]:
+    if not serial_reconfiguration["released"] and not Read_lidar.get_status()["connected"]:
         Read_lidar.start_lidar_thread(ACTIVE_SERIAL_PORTS["lidar"], LIDAR_BAUDRATE)
     return render_template_string(lidar_html_template)
 
@@ -491,7 +564,10 @@ def get_yaw():
 
 # Route bắt đầu thực thi lệnh điều khiển
 @app.route("/startRoute", methods=["POST"])
+@serial_config_locked
 def start_route():
+    if serial_reconfiguration["released"]:
+        return Response("Đang chọn lại cổng USB; kiểm tra cổng và lưu cấu hình để kết nối lại", status=409)
     if not AUTO_DRIVE_ENABLED:
         shared_data.set_route_state(stopped=True, running=False, paused=False)
         shared_data.set_move_cmd(0)
@@ -602,12 +678,36 @@ def video_feed():
     if not detect_stream.init_camera():
         return Response("Camera not available", status=503)
     return Response(detect_stream.generate_frames(),
-                    mimetype='multipart/x-mixed-replace; boundary=frame')
+                    mimetype='multipart/x-mixed-replace; boundary=frame',
+                    headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
+@app.route("/camera_frame")
+def camera_frame():
+    """One current JPEG per request; slow viewers never queue a video history."""
+    try:
+        after = max(0, int(request.args.get("after", "0")))
+    except ValueError:
+        return Response("Invalid frame sequence", status=400)
+    packet = detect_stream.get_jpeg(after, timeout=1)
+    headers = {'Cache-Control': 'no-store, max-age=0'}
+    if packet is None:
+        active = detect_stream.get_stats()['camera_active']
+        return Response(status=204 if active else 409, headers=headers)
+    sequence, captured, payload = packet
+    headers.update({
+        'X-Frame-Sequence': str(sequence),
+        'X-Frame-Age-Ms': f'{(time.monotonic() - captured) * 1000:.1f}',
+    })
+    return Response(payload, mimetype='image/jpeg', headers=headers)
 
 @app.route("/start_detection", methods=["POST"])
 def start_detection():
     """Enable object detection"""
-    detect_stream.set_detection_enabled(True)
+    try:
+        detect_stream.set_detection_enabled(True)
+    except RuntimeError as exc:
+        return Response(str(exc), status=409, mimetype='text/plain')
     return Response("Detection started", mimetype="text/plain")
 
 @app.route("/stop_detection", methods=["POST"])
@@ -709,8 +809,11 @@ def camera_stop():
 
 # ===================== LIDAR ROUTES =====================
 @app.route("/startLidar", methods=["POST"])
+@serial_config_locked
 def start_lidar():
     """Bắt đầu đọc LIDAR"""
+    if serial_reconfiguration["released"]:
+        return Response("Đang chọn lại cổng USB; kiểm tra cổng và lưu cấu hình để kết nối lại", status=409)
     # Sử dụng config từ file config.py
     active_lidar_port = ACTIVE_SERIAL_PORTS["lidar"]
     success = Read_lidar.start_lidar_thread(active_lidar_port, LIDAR_BAUDRATE)
@@ -770,12 +873,33 @@ def get_config():
 
 @app.route("/listSerialPorts")
 @config_login_required
+@serial_config_locked
 def list_serial_ports():
     return jsonify({
         "success": True,
         "ports": available_serial_ports(),
-        "active": ACTIVE_SERIAL_PORTS,
+        "active": {} if serial_reconfiguration["ready"] else ACTIVE_SERIAL_PORTS,
+        "reconfiguring": serial_reconfiguration["released"],
     })
+
+
+@app.route("/releaseSerialPorts", methods=["POST"])
+@config_login_required
+@serial_config_locked
+def release_serial_ports():
+    """Stop all serial owners before probing ports whose USB numbers changed."""
+    token = request.headers.get("X-CSRF-Token", "")
+    expected = session.get("admin_csrf", "")
+    if not expected or not hmac.compare_digest(token, expected):
+        return jsonify(success=False, message="Phiên đăng nhập đã thay đổi; tải lại trang cấu hình"), 403
+    ready = stop_serial_connections()
+    session["verified_serial_ports"] = {}
+    session["serial_verification_generation"] = serial_reconfiguration["generation"]
+    if not ready:
+        return jsonify(success=False, message="Cổng đang đóng; hãy bấm Chọn lại cổng USB lần nữa"), 409
+    return jsonify(success=True, message=(
+        "Đã dừng kết nối cũ. Chọn và kiểm tra lại cả 3 thiết bị, mỗi thiết bị một cổng khác nhau; "
+        "sau đó bấm Lưu vĩnh viễn để kết nối lại ngay."))
 
 
 def active_device_test_result(device_type):
@@ -818,6 +942,7 @@ def active_device_test_result(device_type):
 
 @app.route("/testSerialPort", methods=["POST"])
 @config_login_required
+@serial_config_locked
 def test_serial_port():
     data = request.get_json(silent=True) or {}
     device_type = str(data.get("device_type", "")).strip()
@@ -829,16 +954,19 @@ def test_serial_port():
     if port.upper() not in available_names:
         return jsonify({"success": False, "message": f"Không tìm thấy cổng {port}"}), 400
 
+    if serial_reconfiguration["released"] and not serial_reconfiguration["ready"]:
+        return jsonify(success=False, message="Hãy giải phóng cổng USB trước khi kiểm tra"), 409
+    active_ports = {} if serial_reconfiguration["ready"] else ACTIVE_SERIAL_PORTS
     active_owner = next((
-        owner for owner, active_port in ACTIVE_SERIAL_PORTS.items()
+        owner for owner, active_port in active_ports.items()
         if active_port.upper() == port.upper()
     ), None)
     if active_owner is not None and active_owner != device_type:
         result = {
             "success": False,
             "message": (
-                f"{port} đang được {DEVICE_LABELS[active_owner]} sử dụng; "
-                f"không thể chọn làm {DEVICE_LABELS[device_type]}"
+                f"{port} đang được {DEVICE_LABELS[active_owner]} sử dụng. "
+                "Nếu vừa rút/cắm USB, bấm Chọn lại cổng USB để giải phóng kết nối cũ."
             ),
             "sample": "",
         }
@@ -848,6 +976,9 @@ def test_serial_port():
         result = probe_serial_port(device_type, port)
 
     verified_ports = dict(session.get("verified_serial_ports", {}))
+    if session.get("serial_verification_generation") != serial_reconfiguration["generation"]:
+        verified_ports = {}
+    session["serial_verification_generation"] = serial_reconfiguration["generation"]
     if result["success"]:
         verified_ports[device_type] = port
     else:
@@ -857,6 +988,7 @@ def test_serial_port():
 
 @app.route("/saveConfigRuntime", methods=["POST"])
 @config_login_required
+@serial_config_locked
 def save_config_runtime():
     """Lưu cấu hình vào bộ nhớ (runtime) - Áp dụng ngay, mất khi restart"""
     try:
@@ -865,8 +997,7 @@ def save_config_runtime():
         
         values = parse_config_values(data)
         require_verified_serial_changes(values)
-        restart_required = serial_ports_restart_required(values)
-        apply_config_values(values)
+        reconnected = apply_live_config(values)
         
         print(f"[Settings] ✅ Runtime settings updated:")
         print(f"  - LIDAR_OBSTACLE_DISTANCE: {get_setting('LIDAR_OBSTACLE_DISTANCE')}mm")
@@ -874,8 +1005,9 @@ def save_config_runtime():
         
         return jsonify({
             "success": True,
-            "restart_required": restart_required,
-            "message": "Cấu hình đã được lưu vào bộ nhớ (tạm thời)",
+            "restart_required": False,
+            "serial_reconnected": reconnected,
+            "message": "Đã áp dụng cấu hình tạm thời" + ("; đang kết nối các cổng đã chọn" if reconnected else ""),
         })
     
     except Exception as e:
@@ -886,24 +1018,26 @@ def save_config_runtime():
 
 @app.route("/saveConfigPermanent", methods=["POST"])
 @config_login_required
+@serial_config_locked
 def save_config_permanent():
     """Lưu cấu hình vào settings.json - Vĩnh viễn, không cần restart"""
+    saved = False
     try:
         data = request.get_json()
         print(f"[Settings] 💿 Saving to settings.json (permanent): {data}")
         
         values = parse_config_values(data)
         require_verified_serial_changes(values)
-        restart_required = serial_ports_restart_required(values)
-        apply_config_values(values)
-        
-        # Lưu vào file JSON
-        if save_settings_to_json():
+        # Persist first: a failed disk write must not disrupt working readers.
+        saved = save_settings_to_json(values)
+        if saved:
+            reconnected = apply_live_config(values)
             print(f"[Settings] ✅ Settings saved to settings.json permanently")
             return jsonify({
                 "success": True,
-                "restart_required": restart_required,
-                "message": "Cấu hình đã được lưu vĩnh viễn vào settings.json",
+                "restart_required": False,
+                "serial_reconnected": reconnected,
+                "message": "Đã lưu vĩnh viễn và áp dụng cấu hình" + ("; đang kết nối các cổng đã chọn" if reconnected else ""),
             })
         else:
             return jsonify({"success": False, "message": "Lỗi khi ghi file settings.json"})
@@ -912,10 +1046,12 @@ def save_config_permanent():
         print(f"[Settings] ❌ Error saving permanent: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"success": False, "message": str(e)})
+        message = ("Đã lưu file nhưng chưa áp dụng xong: " if saved else "") + str(e)
+        return jsonify({"success": False, "settings_saved": saved, "message": message})
 
 @app.route("/resetConfig", methods=["POST"])
 @config_login_required
+@serial_config_locked
 def reset_config():
     """Reset về giá trị mặc định từ config.py; giữ nguyên các cổng serial đang dùng"""
     try:
@@ -962,6 +1098,7 @@ if __name__ == "__main__":
             print(f"[mDNS] Unavailable, continuing without control.local: {exc}")
         app.run(host=FLASK_HOST, port=FLASK_PORT, debug=False)
     finally:
+        detect_stream.release_camera()
         try:
             trigger_controller.close()
         finally:

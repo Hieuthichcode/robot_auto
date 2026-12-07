@@ -90,10 +90,27 @@ class ControlLink:
                 time.monotonic() + max(0.0, duration),
             )
 
-    def stop(self):
+    def stop(self, wait=False):
         self.request_stop()
         self._stop_event.set()
         self._close_serial()
+        if wait and self._thread is not None:
+            self._thread.join(timeout=3)
+            return not self._thread.is_alive()
+        return True
+
+    def set_port(self, port):
+        """Retarget the existing sender only after its old worker has exited."""
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("Luồng điều khiển cũ chưa dừng")
+        self._set_connected(False)
+        with self._state_lock:
+            self._port = port
+            self._session_id = secrets.randbits(32) or 1
+            self._sequence = 0
+            self._last_diagnostic = 0.0
+        self._diagnostic_buffer = ""
+        self._last_error_text = ""
 
     def is_connected(self):
         with self._state_lock:

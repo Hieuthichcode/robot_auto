@@ -65,6 +65,7 @@ def create_stepper_blueprint(controller, trigger_controller):
 
     @bp.post("/stepper/command")
     @bp.post("/stepper/trigger")
+    @bp.post("/stepper/speed")
     @admin_required
     def command():
         data = request.get_json(silent=True)
@@ -79,7 +80,9 @@ def create_stepper_blueprint(controller, trigger_controller):
         if data.get("client_id") not in session.get("stepper_clients", []):
             return jsonify(success=False, message="Trang điều khiển không hợp lệ; tải lại trang"), 403
         try:
-            if request.path == "/stepper/trigger":
+            if request.path == "/stepper/speed":
+                result = controller.set_speed(data["client_id"], data.get("sequence"), data.get("pulse_hz"))
+            elif request.path == "/stepper/trigger":
                 active = data.get("active")
                 if not request.is_json and active in ("true", "false"):
                     active = active == "true"

@@ -1,7 +1,10 @@
 """Advertise the robot web interface as control.local on the local network."""
 
 import ipaddress
+import os
 import socket
+import sys
+from pathlib import Path
 
 from zeroconf import IPVersion, ServiceInfo, Zeroconf
 
@@ -9,6 +12,28 @@ from zeroconf import IPVersion, ServiceInfo, Zeroconf
 MDNS_HOSTNAME = "control.local."
 MDNS_SERVICE_TYPE = "_http._tcp.local."
 MDNS_SERVICE_NAME = "Robot Control._http._tcp.local."
+
+
+def python_mdns_enabled():
+    """Reserve control.local for the robot, not Windows development copies.
+
+    The Pi can delegate hostname publication to Avahi, which follows interface
+    removal/reappearance and DHCP changes independently of the web process.
+    """
+    override = os.environ.get("ROBOT_MDNS_ENABLED", "auto").strip().lower()
+    if override != "auto":
+        return override in {"1", "true", "yes", "on"}
+    if sys.platform == "win32":
+        return False
+    if sys.platform.startswith("linux"):
+        try:
+            avahi = Path("/etc/avahi/avahi-daemon.conf").read_text()
+            if any(line.strip().replace(" ", "") == "host-name=control"
+                   for line in avahi.splitlines()):
+                return False
+        except OSError:
+            pass
+    return True
 
 
 def local_ipv4_addresses():
@@ -43,6 +68,9 @@ class MdnsAdvertiser:
         self._service_info = None
 
     def start(self):
+        if not python_mdns_enabled():
+            print("[mDNS] Python advertisement disabled; use the device IP or OS mDNS")
+            return False
         addresses = local_ipv4_addresses()
         if not addresses:
             print("[mDNS] Không tìm thấy địa chỉ IPv4 LAN; bỏ qua control.local")

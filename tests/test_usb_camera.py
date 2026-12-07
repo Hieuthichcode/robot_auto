@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import time
 
 import detect_stream
 import usb_camera
@@ -25,6 +26,7 @@ class FakeCapture:
         return 15.0
 
     def read(self):
+        time.sleep(.005)
         return (True, np.zeros((720, 1280, 3), dtype=np.uint8)) if self.readable else (False, None)
 
     def release(self):
@@ -62,6 +64,39 @@ def test_failed_camera_is_released(monkeypatch, opened, readable):
     assert camera.released
 
 
+def test_windows_uses_directshow_and_reopens(monkeypatch):
+    cameras = []
+    calls = []
+
+    def capture(source, backend):
+        calls.append((source, backend))
+        camera = FakeCapture()
+        cameras.append(camera)
+        return camera
+
+    monkeypatch.setattr(usb_camera.sys, "platform", "win32")
+    monkeypatch.setenv("ROBOT_CAMERA_DEVICE", "0")
+    monkeypatch.setattr(usb_camera.cv2, "VideoCapture", capture)
+    for _ in range(2):
+        camera = usb_camera.open_camera()
+        camera.release()
+    assert calls == [(0, usb_camera.cv2.CAP_DSHOW)] * 2
+    assert all(camera.released for camera in cameras)
+    for camera in cameras:
+        # Size/FPS negotiation can switch DirectShow back to raw YUY2.
+        properties = [prop for prop, value in camera.settings]
+        assert properties.count(usb_camera.cv2.CAP_PROP_FOURCC) == 2
+        assert properties[4] == usb_camera.cv2.CAP_PROP_FOURCC
+        assert properties[3] == usb_camera.cv2.CAP_PROP_FPS
+
+
+def test_windows_rejects_linux_camera_path(monkeypatch):
+    monkeypatch.setattr(usb_camera.sys, "platform", "win32")
+    monkeypatch.setenv("ROBOT_CAMERA_DEVICE", "/dev/video0")
+    with pytest.raises(ValueError, match="camera index"):
+        usb_camera.open_camera()
+
+
 def test_preview_and_detection_share_capture_and_can_restart(monkeypatch):
     cameras = []
 
@@ -70,16 +105,16 @@ def test_preview_and_detection_share_capture_and_can_restart(monkeypatch):
         cameras.append(camera)
         return camera
 
-    monkeypatch.setattr(detect_stream, "cap", None)
+    detect_stream.release_camera()
     monkeypatch.setattr(detect_stream, "open_camera", open_fake)
     try:
         assert detect_stream.init_camera()
         assert detect_stream.init_camera()
         assert len(cameras) == 1
-        assert detect_stream._read_rgb_frame().shape == (720, 1280, 3)
+        assert detect_stream.get_jpeg(timeout=2) is not None
         detect_stream.release_camera()
         assert cameras[0].released
-        assert detect_stream._read_rgb_frame() is None
+        assert detect_stream.get_jpeg() is None
         assert detect_stream.init_camera()
         assert len(cameras) == 2
     finally:
@@ -87,14 +122,14 @@ def test_preview_and_detection_share_capture_and_can_restart(monkeypatch):
 
 
 def test_open_failure_allows_retry(monkeypatch):
-    monkeypatch.setattr(detect_stream, "cap", None)
+    detect_stream.release_camera()
 
     def fail():
         raise RuntimeError("Camera unplugged")
 
     monkeypatch.setattr(detect_stream, "open_camera", fail)
     assert not detect_stream.init_camera()
-    assert detect_stream.cap is None
+    assert detect_stream.get_jpeg() is None
     camera = FakeCapture()
     monkeypatch.setattr(detect_stream, "open_camera", lambda: camera)
     try:

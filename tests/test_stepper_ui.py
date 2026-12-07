@@ -24,7 +24,7 @@ function element(direction) {
   const listeners = {};
   return {
     dataset:{direction}, classList:{add(){},remove(){}}, textContent:'',
-    setPointerCapture(){}, addEventListener(name, callback) {
+    setPointerCapture(){}, setAttribute(){}, addEventListener(name, callback) {
       (listeners[name] ||= []).push(callback);
     },
     fire(name, data = {}) {
@@ -33,7 +33,7 @@ function element(direction) {
   };
 }
 const forward = element('forward'), reverse = element('reverse');
-const ids = Object.fromEntries(['trigger','triggerStatus','status','stop','back'].map(id=>[id,element()]));
+const ids = Object.fromEntries(['trigger','triggerLatch','triggerStatus','status','stop','back','saveSpeed','stepSpeed','speedStatus'].map(id=>[id,element()]));
 const form = element(), win = element(), doc = element();
 doc.hidden = false;
 doc.getElementById = id => ids[id];
@@ -89,6 +89,29 @@ const flush = () => new Promise(resolve=>setImmediate(resolve));
   assert.equal(beacons[1].body.get('active'),'false');
   assert.equal(beacons[1].body.get('csrf_token'),'test-csrf');
   finish(requests[7]); finish(requests[8]); await flush();
+  assert.equal([...timers.values()].filter(t=>t.delay===150).length,0);
+  // Latched click survives pointer release and renews; next click switches off.
+  doc.hidden = false;
+  const base = requests.length;
+  ids.triggerLatch.fire('click');
+  assert.equal(requests[base].body.active,true);
+  ids.triggerLatch.fire('pointerup');
+  assert.equal(requests.length,base+1);
+  finish(requests[base]); await flush();
+  const latchHeartbeat = [...timers].find(([,t])=>t.delay===150);
+  assert.ok(latchHeartbeat);
+  timers.delete(latchHeartbeat[0]); latchHeartbeat[1].fn();
+  assert.equal(requests[base+1].body.renew,true);
+  ids.triggerLatch.fire('click');
+  assert.equal(requests[base+2].body.active,false);
+  finish(requests[base+1]); finish(requests[base+2]); await flush();
+  assert.equal([...timers.values()].filter(t=>t.delay===150).length,0);
+  // A focus loss cancels the latch; delayed successful ON cannot resurrect it.
+  ids.triggerLatch.fire('click');
+  const late = requests[requests.length-1];
+  win.fire('blur');
+  assert.equal(requests[requests.length-1].body.active,false);
+  finish(late); await flush();
   assert.equal([...timers.values()].filter(t=>t.delay===150).length,0);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """

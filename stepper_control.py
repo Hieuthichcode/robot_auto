@@ -2,6 +2,10 @@
 
 import threading
 import time
+import json
+import os
+import tempfile
+from pathlib import Path
 
 
 class PigpioStepper:
@@ -102,8 +106,13 @@ class PigpioStepper:
 class StepperController:
     """One operator at a time, ordered commands and a browser heartbeat lease."""
 
-    def __init__(self, backend=None, clock=time.monotonic, timeout=0.6):
+    def __init__(self, backend=None, clock=time.monotonic, timeout=0.6, settings_path=None):
         self.backend = backend or PigpioStepper()
+        self.settings_path = Path(settings_path) if settings_path else None
+        if self.settings_path and self.settings_path.exists():
+            speed = json.loads(self.settings_path.read_text(encoding="utf-8"))["pulse_hz"]
+            self._validate_speed(speed)
+            self.backend.pulse_hz = speed
         self.clock = clock
         self.timeout = timeout
         self.lock = threading.RLock()
@@ -115,6 +124,46 @@ class StepperController:
         self.ready = False
         self.thread = None
         self.closed = threading.Event()
+
+    @staticmethod
+    def _validate_speed(speed):
+        if type(speed) is not int or not 50 <= speed <= 2000:
+            raise ValueError("Tốc độ STEP phải là số nguyên trong 50..2000 xung/giây")
+
+    def set_speed(self, client_id, sequence, speed):
+        self._validate_speed(speed)
+        if type(sequence) is not int or not 0 <= sequence <= 2**53 - 1:
+            raise ValueError("Số thứ tự lệnh không hợp lệ")
+        with self.lock:
+            if self.closed.is_set():
+                raise RuntimeError("Bộ điều khiển đã đóng")
+            if client_id not in self.clients:
+                raise ValueError("Phiên điều khiển hết hạn; hãy tải lại trang")
+            if sequence <= self.clients[client_id]:
+                raise ValueError("Lệnh tốc độ đã cũ; hãy tải lại trạng thái")
+            self.clients[client_id] = sequence
+            if self.direction != "stop":
+                raise ValueError("Hãy nhả nút và dừng động cơ trước khi đổi tốc độ")
+            if self.ready:
+                self.backend.close()  # Delete old finite waveforms while stopped.
+                self.ready = False
+            if self.settings_path:
+                temporary = None
+                try:
+                    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.settings_path.parent,
+                                                     delete=False) as output:
+                        temporary = output.name
+                        json.dump({"pulse_hz": speed}, output)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    os.replace(temporary, self.settings_path)
+                except OSError as exc:
+                    raise RuntimeError(f"Không lưu được tốc độ: {exc}") from exc
+                finally:
+                    if temporary and os.path.exists(temporary):
+                        os.unlink(temporary)
+            self.backend.pulse_hz = speed
+            return self.status()
 
     def register(self, client_id):
         with self.lock:

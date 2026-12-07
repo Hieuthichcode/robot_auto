@@ -276,14 +276,15 @@ class SerialData:
         with self.lock:
             return self.move_cmd
 
-def start_serial_thread(shared_data: SerialData, port=SERIAL_PORT):
+def start_serial_thread(shared_data: SerialData, port=SERIAL_PORT, stop_event=None):
     """Luồng đọc dữ liệu GPS và góc quay từ ESP32"""
-    while True:
+    stop_event = stop_event if stop_event is not None else threading.Event()
+    while not stop_event.is_set():
         try:
             with serial.Serial(port, SERIAL_BAUD, timeout=SERIAL_TIMEOUT_SEC) as ser:
                 print(f"[GPS/IMU] Connected to {port} @ {SERIAL_BAUD}")
                 lines = SerialLines()
-                while True:
+                while not stop_event.is_set():
                     for line in lines.feed(ser.readline()):
                         data = parse_gps_imu_line(line)
                         if data is not None:
@@ -291,7 +292,9 @@ def start_serial_thread(shared_data: SerialData, port=SERIAL_PORT):
         except Exception as e:
             shared_data.mark_gps_imu_disconnected()
             print(f"[GPS/IMU] Error: {e}. Reconnecting in 2s...")
-            sleep(2)
+            stop_event.wait(2)
+        finally:
+            shared_data.mark_gps_imu_disconnected()
 class _RouteSession:
     """SerialData view bound to one route; a superseded worker is read-only and sees 'stopped'."""
 

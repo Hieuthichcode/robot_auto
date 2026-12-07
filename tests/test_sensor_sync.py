@@ -132,6 +132,7 @@ def test_start_route_requires_v2_and_passes_runtime_setting(monkeypatch, ready):
 
     status = {"connected": True, "identified": True, "protocol_ready": ready}
     namespace = dict(app=app, Response=Response, request=request, AUTO_DRIVE_ENABLED=True,
+                     serial_config_locked=lambda view: view, serial_reconfiguration={"released": False},
                      shared_data=shared, control_link=SimpleNamespace(get_status=lambda: status),
                      threading=SimpleNamespace(Thread=thread), get_setting=lambda key: 0.25,
                      execute_route_commands=execute_route_commands,

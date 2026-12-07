@@ -105,6 +105,17 @@ nếu tiến trình Python bị lỗi. File mẫu nằm tại `deploy/cothu-robo
   cổng này nên Pi gửi được lệnh. Trước đó thiết bị từng lặp reset do
   brownout/watchdog; nếu ghi serial lại bị timeout, kiểm tra nguồn/cáp trước.
 
+## Chọn lại cổng sau khi rút/cắm USB
+
+Nếu `/dev/ttyACM0` và `/dev/ttyACM1` đổi thứ tự, vào **Cấu hình → Cổng COM thiết bị → Chọn lại cổng USB**.
+Ứng dụng dừng hành trình và các kết nối serial cũ, rồi giải phóng cổng để kiểm tra lại.
+Chọn đúng cổng cho từng thiết bị và bấm **Kiểm tra** cho cả ba; không chọn chung một cổng.
+Bấm **Lưu vĩnh viễn**: ứng dụng ghi file rồi tự mở các cổng đã chọn, không cần reboot Pi
+hay khởi động lại dịch vụ. Hành trình AUTO cũ và tín hiệu kích Nano không tự chạy lại.
+Nếu thiết bị chưa có mặt, luồng mới tiếp tục thử kết nối vào cổng đã chọn.
+Trong lúc chọn lại, các kết nối serial vẫn dừng; mở trang LIDAR không tự chiếm lại cổng cũ.
+Nếu không muốn đổi cổng nữa, chọn lại các cổng cũ, kiểm tra rồi lưu để kết nối lại.
+
 ## Đồng bộ firmware và giao thức (07/12/2026)
 
 | Đường truyền | Firmware / dữ liệu | Tốc độ và timeout |
@@ -382,3 +393,99 @@ Pi từ chối bật kích nếu chưa nhận diện firmware ESP32 hỗ trợ, 
 frame STOP khởi động hoặc mất bản tin trạng thái. Firmware đã được biên dịch
 và logic được kiểm thử trên máy phát triển; chưa nạp hoặc thử điện áp trên
 phần cứng thật trong phiên này.
+
+### Camera trực tiếp và nhận diện không tích khung hình
+
+Luồng camera dùng chung trong `camera_pipeline.py`: một luồng đọc UVC liên tục,
+một luồng nén JPEG, một luồng nhận diện. Mỗi bước chỉ giữ ảnh mới nhất. Nhận diện
+không thay video bằng ảnh cũ; các hộp nhận diện gần nhất được vẽ lên video hiện
+tại và tự bỏ khi ảnh nguồn của kết quả quá 1,5 giây. Hộp có thể chậm hơn vật đang
+di chuyển; giao diện báo tuổi kết quả riêng. Đây không phải bộ theo dõi chuyển động.
+
+Trang Detection dùng `static/camera_preview.js` và `/camera_frame`: mỗi người xem
+chỉ yêu cầu ảnh tiếp theo sau khi nhận và giải mã ảnh trước. Người xem chậm bỏ qua
+ảnh trung gian. `/video_feed` vẫn hỗ trợ MJPEG cũ nhưng không phải luồng của giao
+diện mới. Đóng một trang không tắt camera của người khác; nút **Tắt camera** tắt
+camera dùng chung. Khi cập nhật cần chép cả file Python mới và file JavaScript.
+
+Các biến môi trường (restart app sau khi đổi):
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `ROBOT_CAMERA_WIDTH`, `ROBOT_CAMERA_HEIGHT` | `1920`, `1080` | Độ phân giải ảnh nguồn cho nhận diện |
+| `ROBOT_CAMERA_FOURCC` | `MJPG` | Định dạng truyền trên USB |
+| `ROBOT_PREVIEW_WIDTH` | `1280` | Giới hạn chiều rộng video web, giữ tỷ lệ ảnh |
+| `ROBOT_PREVIEW_JPEG_QUALITY` | `75` | Chất lượng JPEG video web |
+| `ROBOT_PREVIEW_FPS` | `30` | FPS video tối đa, không phải FPS đảm bảo |
+| `ROBOT_DETECTION_THREADS` | Tự chọn 1–4; Pi 4 thường 2 | Luồng xử lý model, chừa CPU cho camera và điều khiển |
+| `ROBOT_DETECTION_OVERLAY_TTL` | `1.5` | Tuổi tối đa của ảnh nguồn để còn vẽ hộp nhận diện, đơn vị giây |
+
+Trên Pi đặt các biến bằng `Environment=...` trong service hoặc systemd override.
+Nếu mạng/Pi không đủ nhanh, thử `ROBOT_PREVIEW_WIDTH=960` và
+`ROBOT_PREVIEW_JPEG_QUALITY=65`; độ phân giải ảnh nguồn cho model vẫn giữ nguyên.
+Trên Windows dùng chỉ số camera `ROBOT_CAMERA_DEVICE=0`, backend DirectShow;
+code áp lại MJPG sau khi đổi kích thước/FPS để tránh bị thương lượng về YUY2.
+
+`/detection_stats` báo riêng FPS đọc camera, FPS tạo JPEG, FPS AI, thời gian nén,
+thời gian nhận diện và tuổi ảnh. **FPS video** trên giao diện đếm ảnh trình duyệt
+đã giải mã; không đo chính xác lần quét màn hình. **Độ trễ ảnh tại máy chủ** tính
+từ lúc OpenCV đọc xong ảnh đến lúc lấy số đo, không gồm phơi sáng, bộ đệm driver
+hay truyền mạng. Độ trễ mạng không thể bằng 0; luồng web mới giới hạn mỗi người
+xem ở một ảnh đang tải thay vì hàng đợi video dài.
+
+Kiểm thử Ugreen thực trên Windows ngày 08/12/2026: video khoảng 24 FPS ở chế độ
+xem và Detect với bản sửa; đã kiểm tra mở lại, nhiều người xem, giao diện 390 px
+và mạng bị giới hạn. Đây không phải số đo hiệu năng trên Raspberry Pi.
+
+### control.local khi đổi Wi-Fi hoặc IP
+
+Web vẫn lắng nghe `0.0.0.0:80`; IP và `control.local` là hai cách truy cập cùng
+ứng dụng, không phải hai mạng riêng. mDNS cần máy khách cùng mạng LAN và mạng
+không chặn multicast UDP 5353. Truy cập bằng `http://control.local/`.
+
+Trên Pi dùng Avahi để theo dõi thay đổi địa chỉ/giao diện mạng, thay vì để socket
+Zeroconf trong Python giữ địa chỉ lúc khởi động. Thiết lập một lần trên Pi:
+
+1. Cài/bật `avahi-daemon` nếu chưa có.
+2. Sao lưu `/etc/avahi/avahi-daemon.conf`, rồi đặt `host-name=control` trong mục
+   `[server]` (chỉ một dòng host-name hoạt động). Không cần đổi hostname hệ điều hành.
+3. Chép `deploy/robot-control.service` vào `/etc/avahi/services/robot-control.service`.
+4. Cập nhật `mdns_service.py`, rồi chạy:
+
+```bash
+sudo systemctl enable avahi-daemon
+sudo systemctl restart avahi-daemon cothu-robot
+```
+
+Python tự nhường quảng bá tên cho Avahi khi thấy cấu hình `host-name=control`.
+Windows mặc định không quảng bá `control.local` để app thử không trùng với Pi;
+vẫn thử app Windows tại `http://127.0.0.1/` hoặc IP của PC.
+`ROBOT_MDNS_ENABLED=0` luôn tắt quảng bá Python; `=1` ép bật (chỉ dùng khi không
+có thiết bị khác/Avahi đang sở hữu tên này). Không thêm IP DHCP cố định vào hosts.
+
+Đã áp dụng ngày 08/12/2026 trên Pi `192.168.8.104`. Trước sửa, log Zeroconf báo
+`Network is unreachable` / `No such device` sau khi Wi-Fi đổi/ngắt, và PC thử
+quảng bá cùng tên với IP cũ. Sau sửa, Windows phân giải `control.local` đúng IP
+Pi; cả hai URL trả HTTP 200 và nội dung trang chủ có cùng SHA-256. Avahi và app
+đều enabled. Sao lưu trên Pi: `/home/pi/robot-mdns-backup.xYwi8N`.
+
+### Tốc độ step và nút giữ tín hiệu Nano
+
+Trang `/stepper` vẫn yêu cầu đăng nhập quản trị. **Trái** tương ứng lệnh
+`forward`, **Phải** tương ứng `reverse`; đây là đổi nhãn, không đảo dây hoặc
+đảo mức DIR so với bản cũ. Nhấn giữ để chạy, nhả để dừng.
+
+Phần dưới trang cho lưu tốc độ 50–2000 xung STEP/giây, áp dụng khi động cơ đang
+dừng. Các waveform hữu hạn được tạo lại ở lần chạy tiếp theo. Giá trị lưu riêng
+trong `stepper_settings.json` (không đưa lên Git), giữ qua lần restart; nếu chưa
+có file thì dùng `STEPPER_PULSE_HZ` trong `config.py`. Tần số là trong burst,
+không phải RPM; bộ chia phần cứng vẫn 1/8.
+
+Ngoài nút nhấn giữ tín hiệu 5V có nút **Bật giữ tín hiệu 5V**: bấm một lần bật,
+bấm lại tắt. Cả hai cùng điều khiển Nano A2 qua ESP32, dùng cùng chuỗi số thứ tự
+lệnh và heartbeat. Không đổi firmware ESP32/Nano. Nút giữ không bỏ cơ chế hết
+hạn: mất mạng, ẩn/rời trang, mất focus, đăng xuất hoặc nhấn Dừng sẽ tắt lệnh;
+không tự bật lại sau kết nối. Trạng thái là lệnh gửi, chưa xác nhận điện áp Nano.
+
+Kiểm thử giao diện ở 390 và 1366 px với phần cứng giả; kiểm thử waveform và
+thứ tự lệnh bằng unit test. Chưa cho động cơ/Nano chạy thực trong khi triển khai.
